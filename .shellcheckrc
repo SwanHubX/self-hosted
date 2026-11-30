@@ -1,0 +1,3 @@
+# 跟随 source 引入的 lib/common.sh，避免跨文件变量被误报为未定义
+external-sources=true
+source-path=SCRIPTDIR

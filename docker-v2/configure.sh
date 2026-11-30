@@ -80,18 +80,18 @@ mkdir -p "$BACKUP_DIR"
 cp "$ENV_FILE" "$BACKUP_DIR/.env"
 
 # ---------------- 逐项切换 ----------------
-read -p "是否重新配置数据层? (y/N): " ANS_RECONFIG
+read -r -p "是否重新配置数据层? (y/N): " ANS_RECONFIG
 [[ "$ANS_RECONFIG" =~ ^[Yy]$ ]] || { echo "未做任何变更"; rm -rf "$BACKUP_DIR"; exit 0; }
 
 # ---- PostgreSQL ----
 echo
 echo "1. PostgreSQL 当前: ${pg_mode}"
-read -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
+read -r -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
 case "$ANS" in
   1)
     if ! has_profile postgres; then
       log_warn "外接 → 本机：将连接全新空库（外部库数据不导回），首次启动由 server 自动建表"
-      read -p "   确认继续? (y/N): " C
+      read -r -p "   确认继续? (y/N): " C
       [[ "$C" =~ ^[Yy]$ ]] || { echo "   已跳过 PostgreSQL"; ANS=""; }
     fi
     if [ "$ANS" = "1" ]; then
@@ -107,9 +107,9 @@ case "$ANS" in
     if has_profile postgres; then
       log_warn "本机 → 外接：本机 postgres 数据保留在数据目录，不会被删除"
     fi
-    read -p "   PostgreSQL 连接串 DATABASE_URL: " V
+    read -r -p "   PostgreSQL 连接串 DATABASE_URL: " V
     [ -z "$V" ] && die "外接 postgres 必须提供 DATABASE_URL"
-    read -p "   只读副本连接串 DATABASE_URL_REPLICA (回车 = 同主库): " V2
+    read -r -p "   只读副本连接串 DATABASE_URL_REPLICA (回车 = 同主库): " V2
     [ -z "$V2" ] && V2="$V"
     PROFILES=$(profile_remove "$PROFILES" postgres)
     env_set DATABASE_URL "$V" "$ENV_FILE"
@@ -122,12 +122,12 @@ esac
 # ---- Redis ----
 echo
 echo "2. Redis 当前: ${redis_mode}"
-read -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
+read -r -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
 case "$ANS" in
   1)
     if ! has_profile redis; then
       log_warn "外接 → 本机：将连接全新空 Redis（会话/缓存数据不导回）"
-      read -p "   确认继续? (y/N): " C
+      read -r -p "   确认继续? (y/N): " C
       [[ "$C" =~ ^[Yy]$ ]] || ANS=""
     fi
     if [ "$ANS" = "1" ]; then
@@ -138,7 +138,7 @@ case "$ANS" in
     fi
     ;;
   2)
-    read -p "   Redis 连接串 REDIS_URL (如 redis://default:pass@host:6379): " V
+    read -r -p "   Redis 连接串 REDIS_URL (如 redis://default:pass@host:6379): " V
     [ -z "$V" ] && die "外接 redis 必须提供 REDIS_URL"
     PROFILES=$(profile_remove "$PROFILES" redis)
     env_set REDIS_URL "$V" "$ENV_FILE"
@@ -150,12 +150,12 @@ esac
 # ---- ClickHouse ----
 echo
 echo "3. ClickHouse 当前: ${ch_mode}"
-read -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
+read -r -p "   切换到 (1=本机容器 2=外部实例, 回车=保持): " ANS
 case "$ANS" in
   1)
     if ! has_profile clickhouse; then
       log_warn "外接 → 本机：将连接全新空库（外部指标数据不导回），scalar/media/histogram/log 表由 house 启动自动创建"
-      read -p "   确认继续? (y/N): " C
+      read -r -p "   确认继续? (y/N): " C
       [[ "$C" =~ ^[Yy]$ ]] || ANS=""
     fi
     if [ "$ANS" = "1" ]; then
@@ -172,14 +172,14 @@ case "$ANS" in
     fi
     ;;
   2)
-    read -p "   ClickHouse 主机 CLICKHOUSE_HOST: " V_HOST
+    read -r -p "   ClickHouse 主机 CLICKHOUSE_HOST: " V_HOST
     [ -z "$V_HOST" ] && die "外接 clickhouse 必须提供 CLICKHOUSE_HOST"
-    read -p "   HTTP 端口 [8123]: " V_HTTP; [ -z "$V_HTTP" ] && V_HTTP="8123"
-    read -p "   TCP  端口 [9000]: " V_TCP;  [ -z "$V_TCP" ] && V_TCP="9000"
-    read -p "   数据库名 [app]: " V_DB;     [ -z "$V_DB" ] && V_DB="app"
-    read -p "   用户名 CLICKHOUSE_USER: " V_USER
+    read -r -p "   HTTP 端口 [8123]: " V_HTTP; [ -z "$V_HTTP" ] && V_HTTP="8123"
+    read -r -p "   TCP  端口 [9000]: " V_TCP;  [ -z "$V_TCP" ] && V_TCP="9000"
+    read -r -p "   数据库名 [app]: " V_DB;     [ -z "$V_DB" ] && V_DB="app"
+    read -r -p "   用户名 CLICKHOUSE_USER: " V_USER
     [ -z "$V_USER" ] && die "外接 clickhouse 必须提供用户名"
-    read -p "   密码 CLICKHOUSE_PASSWORD: " V_PASS
+    read -r -p "   密码 CLICKHOUSE_PASSWORD: " V_PASS
     [ -z "$V_PASS" ] && die "外接 clickhouse 必须提供密码"
     PROFILES=$(profile_remove "$PROFILES" clickhouse)
     env_set CLICKHOUSE_HOST "$V_HOST" "$ENV_FILE"
@@ -196,12 +196,12 @@ esac
 # ---- S3 对象存储 ----
 echo
 echo "4. 对象存储 S3 当前: ${s3_mode}"
-read -p "   切换到 (1=本机 MinIO 2=外部对象存储, 回车=保持): " ANS
+read -r -p "   切换到 (1=本机 MinIO 2=外部对象存储, 回车=保持): " ANS
 case "$ANS" in
   1)
     if [ "$sst" = "remote" ]; then
       log_warn "外接 → 本机：应用将连接本机 MinIO 的空桶（外部桶对象不再被引用，数据仍在外部存储）"
-      read -p "   确认继续? (y/N): " C
+      read -r -p "   确认继续? (y/N): " C
       [[ "$C" =~ ^[Yy]$ ]] || ANS=""
     fi
     if [ "$ANS" = "1" ]; then
@@ -225,23 +225,23 @@ case "$ANS" in
     if [ "$sst" != "remote" ]; then
       log_warn "本机 → 外接：需预先在外部存储创建桶 swanlab-public（公共读）/ swanlab-private（私有）"
     fi
-    read -p "   公开桶 endpoint S3_PUBLIC_ENDPOINT (如 s3.example.com): " V_EP
+    read -r -p "   公开桶 endpoint S3_PUBLIC_ENDPOINT (如 s3.example.com): " V_EP
     [ -z "$V_EP" ] && die "外接 S3 必须提供 endpoint"
-    read -p "   私有桶 endpoint (回车 = 同公开桶): " V_EPP
+    read -r -p "   私有桶 endpoint (回车 = 同公开桶): " V_EPP
     [ -z "$V_EPP" ] && V_EPP="$V_EP"
-    read -p "   AccessKey: " V_AK
+    read -r -p "   AccessKey: " V_AK
     [ -z "$V_AK" ] && die "外接 S3 必须提供 AccessKey"
-    read -p "   SecretKey: " V_SK
+    read -r -p "   SecretKey: " V_SK
     [ -z "$V_SK" ] && die "外接 S3 必须提供 SecretKey"
     # S3 参数配置
-    read -p "   Region (如 cn-north-1 / us-east-1): " V_REGION
+    read -r -p "   Region (如 cn-north-1 / us-east-1): " V_REGION
     [ -z "$V_REGION" ] && die "外接 S3 必须提供 region"
-    read -p "   公开桶访问域名 S3_PUBLIC_DOMAIN (如 https://cdn.example.com): " V_DOMAIN
+    read -r -p "   公开桶访问域名 S3_PUBLIC_DOMAIN (如 https://cdn.example.com): " V_DOMAIN
     [ -z "$V_DOMAIN" ] && die "外接 S3 必须提供公开桶访问域名"
-    read -p "   启用 SSL? (Y/n): " ANS_SSL
+    read -r -p "   启用 SSL? (Y/n): " ANS_SSL
     if [ -n "$ANS_SSL" ] && [[ ! "$ANS_SSL" =~ ^[Yy]$ ]]; then V_SSL="false"; else V_SSL="true"; fi
     V_DPORT=443; [ "$V_SSL" = "false" ] && V_DPORT=80
-    read -p "   端口 [${V_DPORT}]: " V_PORT
+    read -r -p "   端口 [${V_DPORT}]: " V_PORT
     [ -z "$V_PORT" ] && V_PORT="$V_DPORT"
     PROFILES=$(profile_remove "$PROFILES" minio)
     env_set SS_STORAGE_TYPE "remote" "$ENV_FILE"
@@ -285,7 +285,7 @@ render_check "$TARGET_DIR"
 
 echo
 log_warn "注意：切换只改连接指向，不迁移数据（外接→本机 = 空库/空桶起步）"
-read -p "是否执行 docker compose up -d 使配置生效? (Y/n): " ANS_UP
+read -r -p "是否执行 docker compose up -d 使配置生效? (Y/n): " ANS_UP
 if [[ -z "$ANS_UP" || "$ANS_UP" =~ ^[Yy]$ ]]; then
   log_info "重建服务（docker compose up -d）..."
   (cd "${TARGET_DIR}" && docker compose up -d) || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"

@@ -2,6 +2,8 @@
 # common.sh — docker-v2 脚本共用函数库
 # 由 install.sh / upgrade.sh / migrate.sh / configure.sh / check.sh source，不单独执行
 # 兼容 macOS / Linux / Windows（Git Bash、WSL），不使用 Bash 4 特性
+# 颜色变量与磁盘阈值常量由 source 本文件的脚本使用
+# shellcheck disable=SC2034
 
 # ---------------- 输出 ----------------
 if [ -t 1 ] && command -v tput >/dev/null 2>&1 && [ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ] 2>/dev/null; then
@@ -37,7 +39,7 @@ require_docker() {
   fi
   log_warn "Docker daemon 未运行"
   if [ "$(uname -s)" = "Linux" ]; then
-    read -p "😁 是否现在启动 Docker? (y/n): " START_DOCKER
+    read -r -p "😁 是否现在启动 Docker? (y/n): " START_DOCKER
     if [[ "$START_DOCKER" =~ ^[Yy]$ ]]; then
       systemctl start docker || die "启动 Docker 失败（可能需要 sudo）"
       local i
@@ -45,7 +47,11 @@ require_docker() {
         systemctl is-active --quiet docker && break
         sleep 1
       done
-      systemctl is-active --quiet docker && log_ok "Docker 已启动" || die "Docker 启动失败"
+      if systemctl is-active --quiet docker; then
+        log_ok "Docker 已启动"
+      else
+        die "Docker 启动失败"
+      fi
     else
       die "Docker 未运行，操作取消"
     fi
@@ -282,7 +288,7 @@ check_disk_space() {
     confirm)
       log_warn "磁盘剩余空间 ${avail_gib}GiB < ${min_gib}GiB（${reason}）"
       if [ -t 0 ]; then
-        read -p "   仍要继续? (y/N): " ANS_DISK
+        read -r -p "   仍要继续? (y/N): " ANS_DISK
         [[ "$ANS_DISK" =~ ^[Yy]$ ]] || die "已取消（可指定其他数据路径后重试）"
       else
         log_warn "非交互环境，继续执行"
@@ -335,7 +341,9 @@ stop_vector_services() {
   local run_dir="$1" services service ids id running project
   services=$(vector_services "$run_dir") || return 1
   [ -n "$services" ] || { log_err "配置中未找到 Vector 服务"; return 1; }
-  (cd "$run_dir" && docker compose stop --timeout 60 $services) || return 1
+  local -a service_list
+  read -r -a service_list <<< "$services"
+  (cd "$run_dir" && docker compose stop --timeout 60 "${service_list[@]}") || return 1
   for service in $services; do
     ids=$(cd "$run_dir" && docker compose ps -aq "$service") || return 1
     for id in $ids; do

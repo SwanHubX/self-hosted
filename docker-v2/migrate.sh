@@ -86,7 +86,7 @@ confirm_or_die() {
   if [ ! -t 0 ]; then
     die "非交互环境需要 --yes 显式确认（当前操作: ${prompt}）"
   fi
-  read -p "${prompt} (y/N): " ANS_MIGRATE
+  read -r -p "${prompt} (y/N): " ANS_MIGRATE
   [[ "$ANS_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
 }
 

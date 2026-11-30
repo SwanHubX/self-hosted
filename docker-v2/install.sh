@@ -55,24 +55,26 @@ mkdir -p "${RUN_DIR}"
 PG_EXTERNAL=0; REDIS_EXTERNAL=0; CH_EXTERNAL=0; S3_EXTERNAL=0
 
 if [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "1. 数据目录使用默认值 (${bold}${DATA_PATH}${reset}) ? (y/n): " USE_DEFAULT
+  read -r -p "1. 数据目录使用默认值 (${bold}${DATA_PATH}${reset}) ? (y/n): " USE_DEFAULT
   if [[ -n "$USE_DEFAULT" && ! "$USE_DEFAULT" =~ ^[Yy]$ ]]; then
-    read -p "   输入自定义路径: " DATA_PATH
+    read -r -p "   输入自定义路径: " DATA_PATH
   fi
+  # 去掉末尾全部斜杠（${var%/} 只去一个，不等价）
+  # shellcheck disable=SC2001
   DATA_PATH=$(echo "$DATA_PATH" | sed 's:/*$::')
   echo "   数据目录: ${green}${DATA_PATH}${reset}"
 
-  read -p "2. 暴露端口使用默认值 (${bold}${EXPOSE_PORT}${reset}) ? (y/n): " USE_DEFAULT
+  read -r -p "2. 暴露端口使用默认值 (${bold}${EXPOSE_PORT}${reset}) ? (y/n): " USE_DEFAULT
   if [[ -n "$USE_DEFAULT" && ! "$USE_DEFAULT" =~ ^[Yy]$ ]]; then
-    read -p "   输入自定义端口: " EXPOSE_PORT
+    read -r -p "   输入自定义端口: " EXPOSE_PORT
   fi
   echo "   暴露端口: ${green}${EXPOSE_PORT}${reset}"
 
   echo "   数据层逐项选择本机部署（回车默认本机）或外接已有实例："
-  read -p "3. PostgreSQL 使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && PG_EXTERNAL=1
-  read -p "4. Redis      使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && REDIS_EXTERNAL=1
-  read -p "5. ClickHouse 使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && CH_EXTERNAL=1
-  read -p "6. 对象存储(S3) 使用本机 MinIO? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && S3_EXTERNAL=1
+  read -r -p "3. PostgreSQL 使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && PG_EXTERNAL=1
+  read -r -p "4. Redis      使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && REDIS_EXTERNAL=1
+  read -r -p "5. ClickHouse 使用本机内置容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && CH_EXTERNAL=1
+  read -r -p "6. 对象存储(S3) 使用本机 MinIO? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && S3_EXTERNAL=1
 else
   log_info "跳过交互（-s）：数据层全部本机部署"
 fi
@@ -99,45 +101,45 @@ S3_REGION=""; S3_PUBLIC_DOMAIN=""; S3_USE_SSL="false"; S3_PORT="9000"
 S3_PATH_STYLE="true"
 
 if [ "$PG_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "   PostgreSQL 连接串 DATABASE_URL: " DATABASE_URL
+  read -r -p "   PostgreSQL 连接串 DATABASE_URL: " DATABASE_URL
   [ -z "$DATABASE_URL" ] && die "外接 postgres 必须提供 DATABASE_URL"
-  read -p "   只读副本连接串 DATABASE_URL_REPLICA (回车 = 同主库): " DATABASE_URL_REPLICA
+  read -r -p "   只读副本连接串 DATABASE_URL_REPLICA (回车 = 同主库): " DATABASE_URL_REPLICA
   [ -z "$DATABASE_URL_REPLICA" ] && DATABASE_URL_REPLICA="$DATABASE_URL"
 fi
 if [ "$REDIS_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "   Redis 连接串 REDIS_URL (如 redis://default:pass@host:6379): " REDIS_URL
+  read -r -p "   Redis 连接串 REDIS_URL (如 redis://default:pass@host:6379): " REDIS_URL
   [ -z "$REDIS_URL" ] && die "外接 redis 必须提供 REDIS_URL"
 fi
 if [ "$CH_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "   ClickHouse 主机 CLICKHOUSE_HOST: " CH_HOST
+  read -r -p "   ClickHouse 主机 CLICKHOUSE_HOST: " CH_HOST
   [ -z "$CH_HOST" ] && die "外接 clickhouse 必须提供 CLICKHOUSE_HOST"
-  read -p "   HTTP 端口 [8123]: " CH_HTTP_PORT
+  read -r -p "   HTTP 端口 [8123]: " CH_HTTP_PORT
   [ -z "$CH_HTTP_PORT" ] && CH_HTTP_PORT="8123"
-  read -p "   TCP  端口 [9000]: " CH_TCP_PORT
+  read -r -p "   TCP  端口 [9000]: " CH_TCP_PORT
   [ -z "$CH_TCP_PORT" ] && CH_TCP_PORT="9000"
-  read -p "   数据库名 [app]: " CH_DATABASE
+  read -r -p "   数据库名 [app]: " CH_DATABASE
   [ -z "$CH_DATABASE" ] && CH_DATABASE="app"
-  read -p "   用户名 CLICKHOUSE_USER: " CH_USER
+  read -r -p "   用户名 CLICKHOUSE_USER: " CH_USER
   [ -z "$CH_USER" ] && die "外接 clickhouse 必须提供用户名"
 fi
 if [ "$S3_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "   公开桶 endpoint S3_PUBLIC_ENDPOINT (如 s3.example.com): " S3_PUBLIC_ENDPOINT
+  read -r -p "   公开桶 endpoint S3_PUBLIC_ENDPOINT (如 s3.example.com): " S3_PUBLIC_ENDPOINT
   [ -z "$S3_PUBLIC_ENDPOINT" ] && die "外接 S3 必须提供 endpoint"
-  read -p "   私有桶 endpoint (回车 = 同公开桶): " S3_PRIVATE_ENDPOINT
+  read -r -p "   私有桶 endpoint (回车 = 同公开桶): " S3_PRIVATE_ENDPOINT
   [ -z "$S3_PRIVATE_ENDPOINT" ] && S3_PRIVATE_ENDPOINT="$S3_PUBLIC_ENDPOINT"
-  read -p "   AccessKey: " S3_ACCESS_KEY
+  read -r -p "   AccessKey: " S3_ACCESS_KEY
   [ -z "$S3_ACCESS_KEY" ] && die "外接 S3 必须提供 AccessKey"
-  read -p "   SecretKey: " S3_SECRET_KEY
+  read -r -p "   SecretKey: " S3_SECRET_KEY
   [ -z "$S3_SECRET_KEY" ] && die "外接 S3 必须提供 SecretKey"
   # 外接 S3 必填字段校验
-  read -p "   Region (如 cn-north-1 / us-east-1): " S3_REGION
+  read -r -p "   Region (如 cn-north-1 / us-east-1): " S3_REGION
   [ -z "$S3_REGION" ] && die "外接 S3 必须提供 region"
-  read -p "   公开桶访问域名 S3_PUBLIC_DOMAIN (如 https://cdn.example.com): " S3_PUBLIC_DOMAIN
+  read -r -p "   公开桶访问域名 S3_PUBLIC_DOMAIN (如 https://cdn.example.com): " S3_PUBLIC_DOMAIN
   [ -z "$S3_PUBLIC_DOMAIN" ] && die "外接 S3 必须提供公开桶访问域名"
-  read -p "   启用 SSL? (Y/n): " ANS_SSL
+  read -r -p "   启用 SSL? (Y/n): " ANS_SSL
   if [ -n "$ANS_SSL" ] && [[ ! "$ANS_SSL" =~ ^[Yy]$ ]]; then S3_USE_SSL="false"; else S3_USE_SSL="true"; fi
   S3_DEFAULT_PORT=443; [ "$S3_USE_SSL" = "false" ] && S3_DEFAULT_PORT=80
-  read -p "   端口 [${S3_DEFAULT_PORT}]: " S3_PORT
+  read -r -p "   端口 [${S3_DEFAULT_PORT}]: " S3_PORT
   [ -z "$S3_PORT" ] && S3_PORT="$S3_DEFAULT_PORT"
   # 外接默认 vhost 模式，MinIO 兼容存储可配置 path-style=true
   S3_PATH_STYLE="false"
@@ -161,7 +163,7 @@ POSTGRES_PASSWORD=""; CLICKHOUSE_PASSWORD=""; MINIO_ROOT_PASSWORD=""
 [ "$S3_EXTERNAL" -eq 0 ] && MINIO_ROOT_PASSWORD=$(random_password)
 # 配置 ClickHouse 凭据
 if [ "$CH_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
-  read -p "   密码 CLICKHOUSE_PASSWORD: " CLICKHOUSE_PASSWORD
+  read -r -p "   密码 CLICKHOUSE_PASSWORD: " CLICKHOUSE_PASSWORD
   [ -z "$CLICKHOUSE_PASSWORD" ] && die "外接 clickhouse 必须提供密码"
 fi
 

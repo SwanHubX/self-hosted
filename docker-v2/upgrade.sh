@@ -182,7 +182,7 @@ require_docker
 
 # ---------------- 确认 ----------------
 if [ "$ASSUME_YES" -eq 0 ]; then
-  read -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
+  read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
 fi
 
