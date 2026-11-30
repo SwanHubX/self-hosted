@@ -53,11 +53,12 @@ services:
       retries: 3
 
   # 复制 identify 鉴权插件到共享卷
+  # v2.1 起直接把插件文件写入 COPY_TO，路径需落到 module 目录（.../swanlab-helper/identify）
   gateway-plugins:
-    image: repo.swanlab.cn/public/swanlab-helper/identify:v1.2
+    image: repo.swanlab.cn/public/swanlab-helper/identify:v2.1
     restart: "no"
     environment:
-      COPY_TO: /plugins
+      COPY_TO: /plugins/identify
     volumes:
       - gateway-plugins:/plugins
 
