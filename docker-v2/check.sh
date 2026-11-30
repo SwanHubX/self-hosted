@@ -51,7 +51,7 @@ fi
 
 # ---------------- 2. 运行目录完整性 ----------------
 echo "${bold}----- 2. 运行目录 -----${reset}"
-for f in ".env" "docker-compose.yaml" \
+for f in ".env" "docker-compose.yaml" "docker-compose.vector.yaml" \
   "config/traefik/traefik.yaml" "config/traefik/dynamic/middlewares.yaml" \
   "config/vector/vector.yaml" "config/vector/render.sh" \
   "config/clickhouse/system-logs.xml"; do
@@ -109,15 +109,16 @@ else
 fi
 
 # ---------------- 6. vector 实例检查 ----------------
-# 实例按 vector-N 命名，每个进程独占自己的数据目录；默认 vector-1 / vector-2
+# 实例数由 .env 的 VECTOR_REPLICAS 决定，每个实例独占数据目录
 echo "${bold}----- 6. vector 实例 -----${reset}"
+EXPECT_VECTOR=$(vector_replicas "$ENV_FILE")
 vector_service_list=$(vector_services "$TARGET_DIR") || vector_service_list=""
 if [ -z "$vector_service_list" ]; then
-  fail_ "配置中未找到 Vector 服务（应为 vector-1 / vector-2 或 vector-N）"
+  fail_ "配置中未找到 Vector 服务（应为 vector-1..vector-${EXPECT_VECTOR}；运行 ./configure.sh ${TARGET_DIR} 重新渲染）"
 else
   vector_service_n=$(printf '%s\n' "$vector_service_list" | awk 'NF {n++} END {print n+0}')
-  if [ "$vector_service_n" -lt 2 ]; then
-    fail_ "配置中只有 ${vector_service_n} 个 Vector 服务；默认部署应为 vector-1 / vector-2"
+  if [ "$vector_service_n" -ne "$EXPECT_VECTOR" ]; then
+    fail_ "渲染文件中有 ${vector_service_n} 个 Vector 服务，与 .env 的 VECTOR_REPLICAS=${EXPECT_VECTOR} 不一致（执行 ./configure.sh ${TARGET_DIR} --vector ${EXPECT_VECTOR} 或 upgrade.sh 重新渲染）"
   fi
   VECTOR_SOURCES=()
   for vector_service in $vector_service_list; do
@@ -192,10 +193,11 @@ while [ ! -d "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done
 avail_kb=$(df -kP "$p" 2>/dev/null | awk 'NR==2{print $4}')
 if [ -n "$avail_kb" ]; then
   avail_gib=$((avail_kb / 1024 / 1024))
-  if [ "$avail_gib" -ge "$VECTOR_DISK_RECOMMENDED_GIB" ]; then
-    pass_ "磁盘剩余 ${avail_gib}GiB（≥ ${VECTOR_DISK_RECOMMENDED_GIB}GiB，满足 Vector 缓冲与运行余量）"
+  vector_disk_recommended_gib=$(vector_disk_recommended "$EXPECT_VECTOR")
+  if [ "$avail_gib" -ge "$vector_disk_recommended_gib" ]; then
+    pass_ "磁盘剩余 ${avail_gib}GiB（≥ ${vector_disk_recommended_gib}GiB，满足 ${EXPECT_VECTOR} 个 Vector 实例缓冲与运行余量）"
   elif [ "$avail_gib" -ge "$VECTOR_DISK_MIN_FREE_GIB" ]; then
-    warn_ "磁盘剩余 ${avail_gib}GiB（< ${VECTOR_DISK_RECOMMENDED_GIB}GiB，低于推荐余量）"
+    warn_ "磁盘剩余 ${avail_gib}GiB（< ${vector_disk_recommended_gib}GiB，低于推荐余量）"
   else
     fail_ "磁盘剩余 ${avail_gib}GiB（< ${VECTOR_DISK_MIN_FREE_GIB}GiB，磁盘空间不足）"
   fi

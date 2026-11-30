@@ -80,15 +80,15 @@ else
 fi
 
 # ---- 3.5 磁盘预检 ----
-# 检查双实例缓冲与运行余量
+# 检查 Vector 缓冲与运行余量
 case "$DATA_PATH" in
   /*) DISK_CHECK_PATH="$DATA_PATH" ;;
   *)  DISK_CHECK_PATH="${RUN_DIR}/${DATA_PATH}" ;;
 esac
 if [ "$SKIP_INPUT" -eq 1 ]; then
-  check_disk_space "$DISK_CHECK_PATH" "$VECTOR_DISK_RECOMMENDED_GIB" warn
+  check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" warn
 else
-  check_disk_space "$DISK_CHECK_PATH" "$VECTOR_DISK_RECOMMENDED_GIB" confirm
+  check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" confirm
 fi
 
 # 外接参数收集
@@ -187,7 +187,8 @@ MAX_METRICS_PER_COPY=20000
 COMPOSE_PROFILES=${PROFILE_LIST}
 
 # ---- 业务副本数（单机资源紧张可设为 1）----
-# Vector 默认两个实例，各自独占缓冲目录，禁止使用 --scale。
+# Vector 实例数：每个实例独占一个缓冲目录，禁止使用 --scale；装后可用 configure.sh --vector N 调整。
+VECTOR_REPLICAS=1
 SERVER_REPLICAS=2
 AUTH_REPLICAS=2
 HOUSE_REPLICAS=2
@@ -233,7 +234,10 @@ chmod 600 "${RUN_DIR}/.env"
 cp "${SCRIPT_DIR}/docker-compose.yaml" "${RUN_DIR}/"
 rm -rf "${RUN_DIR}/config"
 cp -r "${SCRIPT_DIR}/config" "${RUN_DIR}/config"
-log_ok "已铺设 docker-compose.yaml 与 config/ 到 ${RUN_DIR}"
+VECTOR_REPLICAS=$(vector_replicas "${RUN_DIR}/.env")
+render_vector_compose "${RUN_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$VECTOR_REPLICAS"
+log_ok "已铺设 docker-compose.yaml、config/ 与 ${VECTOR_REPLICAS} 个 Vector 实例到 ${RUN_DIR}"
 
 # ---- 7. 配置校验 + 渲染 ----
 validate_env "${RUN_DIR}/.env" || die "配置校验未通过，请修正 ${RUN_DIR}/.env 后重试"
@@ -263,11 +267,12 @@ echo "${reset}"
 print_access_urls "$EXPOSE_PORT"
 echo "📁 运行目录: ${RUN_DIR}（配置 ${RUN_DIR}/.env，数据 ${DATA_PATH}）"
 echo "🔧 常用操作:"
-echo "   - 调整副本数: 编辑 ${RUN_DIR}/.env 的 *_REPLICAS 后 docker compose up -d"
+echo "   - 调整业务副本数: 编辑 ${RUN_DIR}/.env 的 SERVER_REPLICAS 等后 docker compose up -d"
+echo "   - 调整 Vector 实例数: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vector <N>（禁止 --scale）"
 echo "   - 升级版本:   ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}"
 echo "   - 日常巡检:   ${SCRIPT_DIR}/check.sh ${RUN_DIR}（docker compose ps && docker compose logs -f <service>）"
 echo "   - 存量迁移:   ${SCRIPT_DIR}/migrate.sh <旧版 docker 运行目录>（旧版单实例架构 → docker-v2）"
-echo "⚠️  Vector 默认双实例（vector-1 / vector-2），经网关分发；各实例缓冲目录独占，禁止对同一服务使用 --scale"
+echo "⚠️  Vector 默认单实例（vector-1），经网关分发；缓冲目录独占，禁止使用 --scale，扩缩请用 configure.sh --vector N"
 if [ "$CH_EXTERNAL" -eq 0 ]; then
   echo "🗒️  ClickHouse 系统日志 TTL 设置成功（默认 7 天）"
 fi

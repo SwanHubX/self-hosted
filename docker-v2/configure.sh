@@ -1,8 +1,9 @@
 #!/bin/bash
 # SwanLab Self-Hosted（docker-v2 架构）内外接配置切换脚本
 #
-# 用法: ./configure.sh [运行目录(默认 ./swanlab)] [--status]
-#   --status    只读显示当前数据层形态与外接配置，不做任何变更
+# 用法: ./configure.sh [运行目录(默认 ./swanlab)] [--status] [--vector N]
+#   --status    只读显示当前数据层形态、Vector 实例数与外接配置，不做任何变更
+#   --vector N  只调整 Vector 实例数（每个实例独占一个缓冲目录，禁止 --scale）
 #
 # 数据层逐项切换 本机容器 ↔ 外部实例：
 #   交互更新 .env → 备份 → 配置校验 → 渲染 → 按需 up -d 生效
@@ -18,11 +19,13 @@ source "${SCRIPT_DIR}/lib/common.sh"
 
 TARGET_DIR="swanlab"
 STATUS_ONLY=0
+VECTOR_NEW=""
 
 POSITIONAL=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --status) STATUS_ONLY=1; shift ;;
+    --vector) [ -n "${2:-}" ] || die "--vector 需要实例数"; VECTOR_NEW="$2"; shift 2 ;;
     -*) die "未知选项: $1" ;;
     *) POSITIONAL+=("$1"); shift ;;
   esac
@@ -41,6 +44,8 @@ has_profile() {
   return 1
 }
 
+CUR_VECTOR=$(vector_replicas "$ENV_FILE")
+
 changed_keys=""
 
 # 记录一次变更（供收尾汇总）
@@ -58,6 +63,7 @@ echo "  PostgreSQL : ${pg_mode}"
 echo "  Redis      : ${redis_mode}"
 echo "  ClickHouse : ${ch_mode}"
 echo "  对象存储 S3: ${s3_mode}（SS_STORAGE_TYPE=${sst}）"
+echo "  Vector 实例: ${CUR_VECTOR} 个（vector-1..vector-${CUR_VECTOR}，各独占缓冲目录）"
 echo "  COMPOSE_PROFILES=${PROFILES:-<空>}"
 
 if [ "$STATUS_ONLY" -eq 1 ]; then
@@ -79,10 +85,29 @@ BACKUP_DIR="${TARGET_DIR}/backups/pre-configure-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$BACKUP_DIR"
 cp "$ENV_FILE" "$BACKUP_DIR/.env"
 
-# ---------------- 逐项切换 ----------------
-read -r -p "是否重新配置数据层? (y/N): " ANS_RECONFIG
-[[ "$ANS_RECONFIG" =~ ^[Yy]$ ]] || { echo "未做任何变更"; rm -rf "$BACKUP_DIR"; exit 0; }
+# ---------------- 调整项 ----------------
+RECONFIG=0
+if [ -z "$VECTOR_NEW" ]; then
+  read -r -p "是否重新配置数据层? (y/N): " ANS_RECONFIG
+  [[ "${ANS_RECONFIG:-}" =~ ^[Yy]$ ]] && RECONFIG=1
+fi
 
+if [ -z "$VECTOR_NEW" ]; then
+  read -r -p "Vector 实例数 [${CUR_VECTOR}]（回车=保持；每个实例独占缓冲目录）: " ANS_VECTOR
+  VECTOR_NEW="${ANS_VECTOR:-$CUR_VECTOR}"
+fi
+VECTOR_NEW=$(printf '%s' "$VECTOR_NEW" | tr -d '[:space:]')
+case "$VECTOR_NEW" in *[!0-9]*) die "Vector 实例数必须为整数（当前: '${VECTOR_NEW}'）" ;; esac
+[ "$VECTOR_NEW" -ge 1 ] || die "Vector 实例数至少为 1"
+
+if [ "$RECONFIG" -eq 0 ] && [ "$VECTOR_NEW" -eq "$CUR_VECTOR" ]; then
+  echo "未做任何变更"
+  rm -rf "$BACKUP_DIR"
+  exit 0
+fi
+
+# ---------------- 数据层逐项切换 ----------------
+configure_data_layer() {
 # ---- PostgreSQL ----
 echo
 echo "1. PostgreSQL 当前: ${pg_mode}"
@@ -263,8 +288,20 @@ case "$ANS" in
     echo "   ✅ S3 → 外部对象存储（path-style=false；MinIO 兼容存储可配置 S3_*_PATH_STYLE=true）"
     ;;
 esac
+}
 
-# ---------------- 收尾：写回 profiles + 校验 + 渲染 + 按需生效 ----------------
+if [ "$RECONFIG" -eq 1 ]; then
+  configure_data_layer
+fi
+
+# ---------------- 收尾：写回配置 + 校验 + 渲染 + 按需生效 ----------------
+SCALE_DOWN=0
+if [ "$VECTOR_NEW" -ne "$CUR_VECTOR" ]; then
+  env_set VECTOR_REPLICAS "$VECTOR_NEW" "$ENV_FILE"
+  mark_change "VECTOR_REPLICAS(${CUR_VECTOR}→${VECTOR_NEW})"
+  [ "$VECTOR_NEW" -lt "$CUR_VECTOR" ] && SCALE_DOWN=1
+fi
+
 if [ -z "$changed_keys" ]; then
   echo
   log_info "未发生任何变更"
@@ -272,25 +309,45 @@ if [ -z "$changed_keys" ]; then
   exit 0
 fi
 
-env_set COMPOSE_PROFILES "$PROFILES" "$ENV_FILE"
+if [ "$RECONFIG" -eq 1 ]; then
+  env_set COMPOSE_PROFILES "$PROFILES" "$ENV_FILE"
+fi
 
 echo
 echo "${bold}----- 变更汇总 -----${reset}"
 echo "  变更键: ${changed_keys}"
-echo "  COMPOSE_PROFILES: ${PROFILES:-<空>}"
+[ "$RECONFIG" -eq 1 ] && echo "  COMPOSE_PROFILES: ${PROFILES:-<空>}"
+echo "  Vector 实例: ${CUR_VECTOR} → ${VECTOR_NEW}"
 
 echo
 validate_env "$ENV_FILE" || die "配置校验未通过：请检查上方报错，修正后重跑（或对照 ${BACKUP_DIR}/.env 还原）"
+
+if [ "$SCALE_DOWN" -eq 1 ]; then
+  log_info "缩减实例前暂停 House 并排空 Vector 缓冲（数据目录保留，不会丢指标）..."
+  pause_house "$TARGET_DIR" || die "暂停 House 失败：实例数未生效，请排查后重跑"
+  wait_vector_buffers_drained "$TARGET_DIR" \
+    || die "缓冲未排空，实例数未生效；请恢复下游后重跑 ./configure.sh ${TARGET_DIR} --vector ${VECTOR_NEW}"
+fi
+
+render_vector_services "$TARGET_DIR" "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" \
+  || die "渲染 Vector 服务失败：请检查 ${SCRIPT_DIR}/docker-compose.vector.yaml.tpl 与 ${ENV_FILE}"
 render_check "$TARGET_DIR"
 
 echo
-log_warn "注意：切换只改连接指向，不迁移数据（外接→本机 = 空库/空桶起步）"
+[ "$RECONFIG" -eq 1 ] && log_warn "注意：切换只改连接指向，不迁移数据（外接→本机 = 空库/空桶起步）"
 read -r -p "是否执行 docker compose up -d 使配置生效? (Y/n): " ANS_UP
 if [[ -z "$ANS_UP" || "$ANS_UP" =~ ^[Yy]$ ]]; then
   log_info "重建服务（docker compose up -d）..."
-  (cd "${TARGET_DIR}" && docker compose up -d) || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"
+  if [ "$SCALE_DOWN" -eq 1 ]; then
+    (cd "${TARGET_DIR}" && docker compose up -d --remove-orphans) \
+      || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"
+  else
+    (cd "${TARGET_DIR}" && docker compose up -d) \
+      || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"
+  fi
   wait_services_healthy "${TARGET_DIR}" || exit 1
   log_ok "配置已生效（变更前 .env 备份于 ${BACKUP_DIR}）"
 else
   log_info "已跳过生效步骤：配置已写入 ${ENV_FILE}，可执行 cd ${TARGET_DIR} && docker compose up -d 生效"
+  [ "$SCALE_DOWN" -eq 1 ] && log_warn "注意：House 已被暂停，执行上面命令后会重新启动"
 fi

@@ -20,8 +20,8 @@
 | :----------------- | :------------------- | :------------------------------------------------------------------------------------------------------------- |
 | **Docker Engine**  | `>= 20.10`           | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                     |
 | **Docker Compose** | **`>= v2.24`**       | 必需；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级 |
-| **配置要求**       | `≥ 8 核 16GB`        | 高负载场景下，较低的配置可能导致部分功能无法正常运行                                                           |
-| **磁盘可用空间**   | **建议 `>= 90 GiB`** | 数据分区；2 个 Vector 实例要求预留 80 GiB 缓冲                                                                 |
+| **配置要求**       | **`≥ 4 核 8GB`**     | 最低建议配置；高负载或大量并发实验时建议提高 CPU 与内存                                                        |
+| **磁盘可用空间**   | **`>= 50 GiB`**      | 数据分区；默认 1 个 Vector 实例需 40 GiB 缓冲，每增加 1 个实例多 40 GiB                                        |
 | **网络端口**       | 默认 `8000`          | Web 网关入口，可通过 `-p` 自定义                                                                               |
 
 ---
@@ -43,13 +43,13 @@ cd self-hosted/docker-v2
 
 **参数说明：**
 
-| 参数            | 默认值      | 说明                                                       |
-| :-------------- | :---------- | :--------------------------------------------------------- |
-| `[运行目录]`    | `./swanlab` | 第一个位置参数，存放生成的 `.env` 与 `docker-compose.yaml` |
-| `-d <路径>`     | `./data`    | 数据持久化目录（相对运行目录或绝对路径）                   |
-| `-p <端口>`     | `8000`      | 网关暴露端口                                               |
-| `-s`            | 关闭        | 跳过交互，数据服务全部本机部署                             |
-| `-o, --offline` | 关闭        | 离线模式：跳过 `pull`，仅校验本地镜像                      |
+| 参数            | 默认值      | 说明                                                                                     |
+| :-------------- | :---------- | :--------------------------------------------------------------------------------------- |
+| `[运行目录]`    | `./swanlab` | 第一个位置参数，存放生成的 `.env`、`docker-compose.yaml` 与 `docker-compose.vector.yaml` |
+| `-d <路径>`     | `./data`    | 数据持久化目录（相对运行目录或绝对路径）                                                 |
+| `-p <端口>`     | `8000`      | 网关暴露端口                                                                             |
+| `-s`            | 关闭        | 跳过交互，数据服务全部本机部署                                                           |
+| `-o, --offline` | 关闭        | 离线模式：跳过 `pull`，仅校验本地镜像                                                    |
 
 ### 2.2 验证与访问
 
@@ -71,7 +71,7 @@ cd self-hosted/docker-v2
                                          ▼
                                 gateway:8080/vector (内部负载均衡 + /ping 探活)
                                    ├──► vector-1 (data/vector-1/)
-                                   └──► vector-2 (data/vector-2/)
+                                   └──► vector-N (data/vector-N/)   # N = VECTOR_REPLICAS，默认 1
                                          │
                                          ▼
                                     ClickHouse
@@ -83,10 +83,11 @@ cd self-hosted/docker-v2
 swanlab/
 ├── .env                          # 环境配置与密钥（权限 600）
 ├── docker-compose.yaml           # 主编排文件（升级自动覆盖，请勿直接修改）
+├── docker-compose.vector.yaml    # Vector 实例（由 VECTOR_REPLICAS 渲染，请勿直接修改）
 ├── docker-compose.override.yaml  # [可选] 自定义覆盖配置（升级与回滚自动保留）
 ├── config/                       # Traefik 与 Vector 配置
 ├── backups/                      # 升级、迁移与配置变更快照
-└── data/                         # postgres / redis / clickhouse / minio / vector-1 / vector-2
+└── data/                         # postgres / redis / clickhouse / minio / vector-1..vector-N
 ```
 
 ---
@@ -115,30 +116,32 @@ cd self-hosted/docker-v2
 
 ### 4.1 常用环境变量
 
-一般位于运行目录下的 `.env` 文件中，修改后在运行目录下执行 `docker compose up -d` 生效：
+一般位于运行目录下的 `.env` 文件中，修改后执行 `docker compose up -d` 生效。
+例外：`VECTOR_REPLICAS` 需要先渲染 Vector 服务文件，请按 [5. 日常运维与扩缩容](#5-日常运维与扩缩容) 操作。
 
-| 变量名               | 默认值   | 说明                                                            |
-| :------------------- | :------- | :-------------------------------------------------------------- |
-| `SWANLAB_VERSION`    | `3.6.4`  | 业务镜像版本号（随每次发版同步）                                |
-| `EXPOSE_PORT`        | `8000`   | 网关暴露端口                                                    |
-| `DATA_PATH`          | `./data` | 数据目录路径                                                    |
-| `PUBLIC_HOST`        | 空       | 对外访问域名（如 `https://swanlab.example.com`）                |
-| `SERVER_REPLICAS` 等 | <number> | SwanLab 业务服务副本数                                          |
-| `DOCKER_SOCKET_PATH` | 自动探测 | Docker Socket 路径（自动适配标准 Docker / Rootless / OrbStack） |
+| 变量名               | 默认值   | 说明                                                                    |
+| :------------------- | :------- | :---------------------------------------------------------------------- |
+| `SWANLAB_VERSION`    | `3.6.4`  | 业务镜像版本号（随每次发版同步）                                        |
+| `EXPOSE_PORT`        | `8000`   | 网关暴露端口                                                            |
+| `DATA_PATH`          | `./data` | 数据目录路径                                                            |
+| `PUBLIC_HOST`        | 空       | 对外访问域名（如 `https://swanlab.example.com`）                        |
+| `SERVER_REPLICAS` 等 | <number> | SwanLab 业务服务副本数                                                  |
+| `VECTOR_REPLICAS`    | `1`      | Vector 实例数（每个实例独占缓冲目录，改后需用 `configure.sh` 重新渲染） |
+| `DOCKER_SOCKET_PATH` | 自动探测 | Docker Socket 路径（自动适配标准 Docker / Rootless / OrbStack）         |
 
 ### 4.2 外接数据库服务（PostgreSQL / Redis / ClickHouse / S3）
 
 SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组合：
 
 - **安装时配置**：运行 `./install.sh` 按交互提示逐项配置。
-- **安装后切换**：: 在 `.env` 环境变量中没治好
+- **安装后切换**：使用 `./configure.sh <运行目录>`（`--status` 可只读查看当前形态）。
 
 ```bash
 ./configure.sh ./swanlab --status   # 查看当前部署形态
 ./configure.sh ./swanlab            # 交互式切换（自动备份 .env 并按需重建受影响容器）
 ```
 
-> 📌 **注意**：`configure.sh` 仅切换连接配置，**不自动迁移数据**。切往外接前请预先准备外部库表与 S3 存储桶
+> 📌 **注意**：`configure.sh` 只调整数据层连接与 Vector 实例数，**不迁移数据**。切往外接前请预先准备外部库表与 S3 存储桶。
 
 ---
 
@@ -146,7 +149,19 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 
 - **状态巡检**：`./check.sh ./swanlab`（退出码 `0`=正常，`1`=有故障，`2`=目录不存在）
 - **查看日志**：`cd ./swanlab && docker compose logs -f <service>`
-- **业务副本扩缩容**：修改 `.env` 中的 `*_REPLICAS` 后执行 `docker compose up -d`
+- **业务副本扩缩容**：修改 `.env` 中的 `SERVER_REPLICAS` / `AUTH_REPLICAS` / `HOUSE_REPLICAS` / `NEXT_REPLICAS` 后执行 `docker compose up -d`
+- **Vector 实例扩缩容**：每个实例独占一个缓冲目录，**禁止使用 `--scale`**。实例数由 `.env` 的 `VECTOR_REPLICAS` 决定，
+  但容器定义需要先渲染到 `docker-compose.vector.yaml`，因此请通过 `configure.sh` 调整（不要只改 `.env`）：
+
+  ```bash
+  ./configure.sh ./swanlab --vector 2   # 扩到 2 个实例
+  ./configure.sh ./swanlab              # 交互式，可同时改数据层与实例数
+  ./configure.sh ./swanlab --status     # 查看当前实例数
+  ```
+
+  - 扩容：新实例带独立缓冲目录启动，网关自动纳入负载均衡
+  - 缩容：脚本会先暂停 House、排空 Vector 缓冲，再删除多余实例的容器，`data/vector-N` 目录保留，不会丢指标
+  - 每个实例约占 40 GiB 缓冲（4 × 10 GiB），调整前请确认数据分区余量
 
 ---
 
@@ -158,7 +173,7 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 # 1. 升级前只读体检
 ./upgrade.sh ./swanlab --check
 
-# 2. 执行升级（快照配置、排空 Vector 缓冲、执行数据库迁移）
+# 2. 执行升级（快照配置、排空 Vector 缓冲、执行数据库迁移；VECTOR_REPLICAS 沿用升级前的值）
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # 离线模式
 ./upgrade.sh ./swanlab --version 3.6.4 # 指定目标版本
@@ -176,7 +191,8 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 将旧版 `docker/`（`fluent-bit` 架构）平滑迁移至 `docker-v2`。
 
 - **前提**：旧版容器实例运行状态健康；如需外接，请**先执行 `migrate.sh` 原地迁移，再执行 `configure.sh` 切换外接数据库配置**。
-- **参数**：传入旧版实例安装生成的**运行目录**（一般是 `swanlab`，目录下包含 `.env`、`fluent-bit.conf`、`data/`），而非仓库中的 `docker/` 模板目录。
+- **参数**：传入旧版实例安装生成的**运行目录**（一般是 `swanlab`，目录下包含 `.env`、`docker-compose.yaml`、`data/`），而非仓库中的 `docker/` 模板目录。
+- **迁移边界**：仅支持「旧版全本机部署 → docker-v2 全本机部署」；数据层在旧版就是外接形态时不支持自动迁移，迁移完成后可再用 `configure.sh` 切换外接。
 
 ```bash
 ./migrate.sh <path_to_swanlab>                            # 原地迁移（数据库相关文件原地保留）

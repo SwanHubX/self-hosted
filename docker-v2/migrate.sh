@@ -168,7 +168,7 @@ if [ -n "$TO_DIR" ]; then
 fi
 
 # ---------------- 5. 磁盘预检 ----------------
-# 预留双实例缓冲与运行余量；--to 模式额外计入数据目录体积
+# 预留 Vector 缓冲与运行余量（迁移默认 1 个实例）；--to 模式额外计入数据目录体积
 case "$DATA_PATH_V" in
   /*) DISK_CHECK_PATH="$DATA_PATH_V" ;;
   *)  DISK_CHECK_PATH="${LEGACY_ABS}/${DATA_PATH_V}" ;;
@@ -176,11 +176,11 @@ esac
 if [ -n "$TO_DIR" ]; then
   USED_KB=$(du -sk "$DISK_CHECK_PATH" 2>/dev/null | awk '{print $1}')
   [ -n "$USED_KB" ] || die "无法统计数据目录用量: ${DISK_CHECK_PATH}"
-  NEED_GIB=$(( (USED_KB + 1048575) / 1024 / 1024 + VECTOR_DISK_RECOMMENDED_GIB ))
+  NEED_GIB=$(( (USED_KB + 1048575) / 1024 / 1024 + $(vector_disk_recommended 1) ))
   log_info "--to 档磁盘预检：数据用量 $(( USED_KB / 1024 / 1024 ))GiB，要求剩余 ≥ ${NEED_GIB}GiB（数据副本 + 运行余量）"
   check_disk_space "$TO_DIR" "$NEED_GIB" confirm
 else
-  check_disk_space "$DISK_CHECK_PATH" "$VECTOR_DISK_RECOMMENDED_GIB" confirm
+  check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" confirm
 fi
 
 # ---------------- 6. 迁移摘要与确认 ----------------
@@ -311,6 +311,10 @@ env_set POSTGRES_PASSWORD       "$PG_PASS"             "$ENV_FILE"
 env_set CLICKHOUSE_PASSWORD     "$CH_PASS"             "$ENV_FILE"
 env_set MINIO_ROOT_PASSWORD     "$MINIO_PASS"          "$ENV_FILE"
 log_ok "已生成 ${ENV_FILE}（沿用旧凭据、端口与数据目录；外接变量留空 = 本机默认）"
+# 渲染 Vector 服务（默认 1 个实例，装后可用 configure.sh --vector N 调整）
+render_vector_compose "${DEST_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$(vector_replicas "$ENV_FILE")" \
+  || die "渲染 Vector 服务失败"
 
 # ---------------- 13. 校验配置与拉取镜像 ----------------
 validate_env "$ENV_FILE" || die "迁移生成的 .env 校验失败（旧版部署已下线；回滚见下方提示）"

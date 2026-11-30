@@ -24,9 +24,14 @@ die()      { log_err "$@"; exit 1; }
 
 # ---------------- 环境检查 ----------------
 
-# 每个实例 4 个 10GiB disk buffer（共 40GiB）；默认两实例 80GiB，另留运行余量，新增实例按 40GiB/个累加。
-VECTOR_DISK_RECOMMENDED_GIB=90
+# 每个实例 4×10GiB 缓冲，另留 10GiB 运行余量（实例数见 VECTOR_REPLICAS）
+VECTOR_DISK_PER_INSTANCE_GIB=40
 VECTOR_DISK_MIN_FREE_GIB=10
+
+# 推荐磁盘余量（GiB）= 实例数 × 40 + 10
+vector_disk_recommended() {
+  printf '%s\n' "$(( $1 * VECTOR_DISK_PER_INSTANCE_GIB + VECTOR_DISK_MIN_FREE_GIB ))"
+}
 
 # 检查 Docker 是否安装且运行
 require_docker() {
@@ -177,6 +182,15 @@ validate_env() {
   # 检查版本号是否配置
   [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "SWANLAB_VERSION 不能为空（镜像 tag 依赖此值；对照 .env.example 补写）"; errors=$((errors + 1)); }
 
+  # Vector 实例数：>=1 的整数（缺省 1，兼容旧 .env）
+  v=$(env_get VECTOR_REPLICAS "$envfile")
+  if [ -n "$v" ]; then
+    case "$v" in
+      *[!0-9]*) log_err "VECTOR_REPLICAS 必须为整数（当前: '${v}'）"; errors=$((errors + 1)) ;;
+      *) [ "$v" -ge 1 ] || { log_err "VECTOR_REPLICAS 至少为 1（当前: ${v}）"; errors=$((errors + 1)); } ;;
+    esac
+  fi
+
   v=$(env_get DATABASE_URL "$envfile")
   if has_profile postgres; then
     [ -n "$v" ] && log_warn "postgres 为本机部署，但 DATABASE_URL 已填写（将连外部实例，本机容器空转）"
@@ -280,7 +294,7 @@ check_disk_space() {
     log_ok "磁盘剩余空间: ${avail_gib}GiB（要求 ≥ ${min_gib}GiB）"
     return 0
   fi
-  local reason="Vector 缓冲每个实例 40GiB（默认两实例 80GiB），还需预留运行空间和数据服务增长空间"
+  local reason="Vector 缓冲每个实例 40GiB（实例数见 VECTOR_REPLICAS），另需预留运行空间和数据服务增长空间"
   case "$mode" in
     strict)
       die "磁盘剩余空间 ${avail_gib}GiB < ${min_gib}GiB：${reason}——请更换数据路径或清理磁盘后重试"
@@ -316,6 +330,52 @@ compose_project_name() {
 compose_override_file() {
   local f="${1%/}/docker-compose.override.yaml"
   [ -f "$f" ] && printf '%s\n' "$f"
+}
+
+# 读取并校验 .env 中的 VECTOR_REPLICAS（缺省 1）
+vector_replicas() {
+  local envfile="$1" n
+  n=$(env_get VECTOR_REPLICAS "$envfile")
+  [ -n "$n" ] || n=1
+  case "$n" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" ;; esac
+  [ "$n" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${n}）"
+  printf '%s\n' "$n"
+}
+
+# 按实例数渲染 Vector 服务到 <out_file>（含 house 的 depends_on）
+# 用法: render_vector_compose <out_file> <tpl_file> <实例数>
+render_vector_compose() {
+  local out="$1" tpl="$2" n="${3:-}" i tmp
+  [ -f "$tpl" ] || die "缺少 Vector compose 模板: ${tpl}"
+  grep -q '^@@VECTOR_SERVICES@@$' "$tpl" || die "Vector compose 模板缺少 @@VECTOR_SERVICES@@ 占位符: ${tpl}"
+  case "$n" in ''|*[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" ;; esac
+  [ "$n" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${n}）"
+  tmp=$(mktemp "${out}.XXXXXX") || die "mktemp 失败"
+  {
+    printf '# 由 install.sh / upgrade.sh / configure.sh 按 .env 的 VECTOR_REPLICAS 生成，请勿直接修改\n'
+    # 模板头部（到占位符为止）
+    awk '/^@@VECTOR_SERVICES@@$/ { exit } { print }' "$tpl"
+    for ((i = 1; i <= n; i++)); do
+      printf '\n  vector-%s:\n    <<: *vector\n    volumes:\n' "$i"
+      printf '      - ./config/vector/vector.yaml:/etc/vector/vector.yaml:ro\n'
+      printf '      - ./config/vector/render.sh:/etc/vector/render.sh:ro\n'
+      # shellcheck disable=SC2016  # 单引号内是交给 compose 的插值字面量
+      printf '      - ${DATA_PATH:-./data}/vector-%s:/var/lib/vector\n' "$i"
+    done
+    # House 等全部实例健康后再接流量
+    printf '\n  swanlab-house:\n    depends_on:\n'
+    for ((i = 1; i <= n; i++)); do
+      printf '      vector-%s:\n        condition: service_healthy\n' "$i"
+    done
+  } > "$tmp" || { rm -f "$tmp"; die "写入 ${out} 失败"; }
+  mv "$tmp" "$out" || { rm -f "$tmp"; die "覆盖 ${out} 失败"; }
+}
+
+# 按运行目录 .env 的 VECTOR_REPLICAS 重新渲染
+render_vector_services() {
+  local run_dir="$1" tpl="$2" n
+  n=$(vector_replicas "${run_dir}/.env") || return 1
+  render_vector_compose "${run_dir}/docker-compose.vector.yaml" "$tpl" "$n"
 }
 
 # 识别当前配置中的 Vector 服务（vector-N）

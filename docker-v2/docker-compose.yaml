@@ -1,12 +1,16 @@
 # SwanLab Self-Hosted（docker-v2）
 # 组件说明：
 #   - gateway：Traefik 3.6 网关，docker provider 动态发现服务副本，file provider 配置中间件与路由屏蔽
-#   - vector：默认双实例（vector-1 / vector-2）接收 house 指标，经内部网关分发，各自独占磁盘缓冲目录
+#   - vector：默认单实例，实例数由 .env 的 VECTOR_REPLICAS 控制（服务定义见 docker-compose.vector.yaml）
 #   - 数据层：PostgreSQL、Redis、ClickHouse、MinIO 通过 COMPOSE_PROFILES 控制启停，支持外接实例
 #   - 业务服务：server、auth、house、next、cloud 支持多副本伸缩
 #   - server-migrate：一次性数据库迁移服务，在 server 服务启动前串行执行数据库变更
-# 自定义扩展（如新增 vector-N、覆盖镜像）请写入 docker-compose.override.yaml；本文件由模板维护，升级时会被覆盖
+# 自定义扩展（如覆盖镜像）请写入 docker-compose.override.yaml；本文件由模板维护，升级时会被覆盖
 # 前置要求：docker compose >= 2.24
+
+include:
+  # Vector 实例（vector-1..vector-N），由 install.sh / upgrade.sh / configure.sh 渲染
+  - docker-compose.vector.yaml
 
 networks:
   swanlab-net:
@@ -23,44 +27,6 @@ x-common: &common
     options:
       max-size: 50m
       max-file: "3"
-
-x-vector: &vector
-  <<: *common
-  image: repo.swanlab.cn/public/vector:0.61.0-debian
-  # 0.57 起默认关闭配置内环境变量插值，启动前渲染 ${CLICKHOUSE_*} 占位符
-  entrypoint: ["/bin/bash", "/etc/vector/render.sh"]
-  stop_grace_period: 60s
-  depends_on:
-    clickhouse:
-      condition: service_healthy
-      required: false
-  environment:
-    CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
-    CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
-    CLICKHOUSE_USER: ${CLICKHOUSE_USER:-swanlab}
-    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
-    CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-app}
-  labels:
-    - "traefik.enable=true"
-    - "traefik.http.routers.swanlab-vector.rule=Path(`/vector`) || PathPrefix(`/vector/`)"
-    - "traefik.http.routers.swanlab-vector.entrypoints=internal"
-    - "traefik.http.routers.swanlab-vector.service=swanlab-vector"
-    - "traefik.http.routers.swanlab-vector.middlewares=swanlab-vector-strip@docker"
-    - "traefik.http.middlewares.swanlab-vector-strip.stripprefix.prefixes=/vector"
-    - "traefik.http.services.swanlab-vector.loadbalancer.server.port=8686"
-    - "traefik.http.services.swanlab-vector.loadbalancer.healthcheck.path=/ping"
-    - "traefik.http.services.swanlab-vector.loadbalancer.healthcheck.interval=5s"
-    - "traefik.http.services.swanlab-vector.loadbalancer.healthcheck.timeout=2s"
-  healthcheck:
-    test:
-      - CMD-SHELL
-      - >-
-        bash -ec 'exec 3<>/dev/tcp/127.0.0.1/8686;
-        printf "GET /ping HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3;
-        IFS= read -r status <&3; [[ "$$status" == *" 200 "* ]]'
-    interval: 10s
-    timeout: 5s
-    retries: 3
 
 services:
   # ---------------- 网关 ----------------
@@ -96,20 +62,7 @@ services:
       - gateway-plugins:/plugins
 
   # ---------------- 指标管道 ----------------
-  # 每个进程独占缓冲目录：vector-1 → data/vector-1，vector-2 → data/vector-2
-  vector-1:
-    <<: *vector
-    volumes:
-      - ./config/vector/vector.yaml:/etc/vector/vector.yaml:ro
-      - ./config/vector/render.sh:/etc/vector/render.sh:ro
-      - ${DATA_PATH:-./data}/vector-1:/var/lib/vector
-
-  vector-2:
-    <<: *vector
-    volumes:
-      - ./config/vector/vector.yaml:/etc/vector/vector.yaml:ro
-      - ./config/vector/render.sh:/etc/vector/render.sh:ro
-      - ${DATA_PATH:-./data}/vector-2:/var/lib/vector
+  # Vector 实例（vector-1..vector-N）见 docker-compose.vector.yaml，每个实例独占 ${DATA_PATH}/vector-N 缓冲目录
 
   # ---------------- 数据层（独立 profile，外接某项即从 COMPOSE_PROFILES 移除） ----------------
   postgres:
@@ -334,10 +287,6 @@ services:
         condition: service_healthy
         required: false
       gateway:
-        condition: service_healthy
-      vector-1:
-        condition: service_healthy
-      vector-2:
         condition: service_healthy
       # 等待 MinIO 桶创建完成；外接 S3 时跳过
       minio-init:

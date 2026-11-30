@@ -73,6 +73,8 @@ if [ -n "$ROLLBACK_DIR" ]; then
   PRE_ROLLBACK="${TARGET_DIR}/backups/pre-rollback-$(date +%Y%m%d%H%M%S)"
   mkdir -p "$PRE_ROLLBACK"
   cp "${TARGET_DIR}/docker-compose.yaml" "${TARGET_DIR}/.env" "$PRE_ROLLBACK/"
+  [ -f "${TARGET_DIR}/docker-compose.vector.yaml" ] \
+    && cp "${TARGET_DIR}/docker-compose.vector.yaml" "$PRE_ROLLBACK/"
   [ -f "${TARGET_DIR}/docker-compose.override.yaml" ] \
     && cp "${TARGET_DIR}/docker-compose.override.yaml" "$PRE_ROLLBACK/"
   [ -d "${TARGET_DIR}/config" ] && cp -r "${TARGET_DIR}/config" "$PRE_ROLLBACK/"
@@ -80,6 +82,14 @@ if [ -n "$ROLLBACK_DIR" ]; then
 
   # 还原文件
   cp -f "${ROLLBACK_DIR}/docker-compose.yaml" "${ROLLBACK_DIR}/.env" "${TARGET_DIR}/"
+  if [ -f "${ROLLBACK_DIR}/docker-compose.vector.yaml" ]; then
+    cp -f "${ROLLBACK_DIR}/docker-compose.vector.yaml" "${TARGET_DIR}/"
+  else
+    log_warn "回滚快照不含 docker-compose.vector.yaml，按 .env 的 VECTOR_REPLICAS 重新渲染"
+    render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \
+      "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$(vector_replicas "${TARGET_DIR}/.env")" \
+      || die "重新渲染 Vector 服务失败（当前状态已备份于 ${PRE_ROLLBACK}）"
+  fi
   if [ -f "$ROLLBACK_OVERRIDE" ]; then
     cp -f "$ROLLBACK_OVERRIDE" "${TARGET_DIR}/docker-compose.override.yaml"
   elif [ -f "${TARGET_DIR}/docker-compose.override.yaml" ]; then
@@ -124,14 +134,26 @@ if [ "$CURRENT_VERSION" = "$TARGET_VERSION" ]; then
   log_warn "当前版本与目标版本相同（将重新部署服务，版本不变）"
 fi
 
-# 检查双实例缓冲与运行余量
+# Vector 实例数：旧 .env 无此键时按现有实例数补齐
+OLD_VECTOR_SERVICES=$(vector_services "$TARGET_DIR") || die "无法解析当前配置中的 Vector 服务"
+REPLICAS=$(env_get VECTOR_REPLICAS "${TARGET_DIR}/.env")
+if [ -z "$REPLICAS" ]; then
+  REPLICAS=$(printf '%s\n' "$OLD_VECTOR_SERVICES" | awk 'NF {n++} END {print n+0}')
+  [ "$REPLICAS" -ge 1 ] || REPLICAS=1
+  log_warn "模板新增 VECTOR_REPLICAS，按当前 ${REPLICAS} 个 Vector 实例写入 .env"
+fi
+case "$REPLICAS" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${REPLICAS}'）" ;; esac
+[ "$REPLICAS" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${REPLICAS}）"
+echo "  Vector 实例: ${REPLICAS}"
+
+# 检查 Vector 缓冲与运行余量
 DATA_PATH_V=$(env_get DATA_PATH "${TARGET_DIR}/.env")
 [ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
 case "$DATA_PATH_V" in
   /*) CHECK_PATH="$DATA_PATH_V" ;;
   *)  CHECK_PATH="${TARGET_DIR}/${DATA_PATH_V}" ;;
 esac
-check_disk_space "$CHECK_PATH" "$VECTOR_DISK_RECOMMENDED_GIB" warn
+check_disk_space "$CHECK_PATH" "$(vector_disk_recommended "$REPLICAS")" warn
 
 # 配置校验与渲染
 validate_env "${TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
@@ -143,16 +165,20 @@ if [ -z "$OVERRIDE_FILE" ] && [ -f "${TARGET_DIR}/docker-compose.override.yml" ]
   log_warn "检测到 docker-compose.override.yml；升级快照/回滚只处理 docker-compose.override.yaml，建议重命名"
 fi
 
-# 预检新模板：确保现有 Vector 实例在升级后仍有定义
-OLD_VECTOR_SERVICES=$(vector_services "$TARGET_DIR") || die "无法解析当前配置中的 Vector 服务"
-NEW_COMPOSE=(-f "${SCRIPT_DIR}/docker-compose.yaml")
+# 预检新模板：先在临时目录渲染，再校验服务列表
+PRECHECK_DIR=$(mktemp -d) || die "mktemp 失败"
+cp "${SCRIPT_DIR}/docker-compose.yaml" "${PRECHECK_DIR}/" || die "复制模板失败"
+render_vector_compose "${PRECHECK_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" || die "渲染新模板的 Vector 服务失败"
+NEW_COMPOSE=(-f "${PRECHECK_DIR}/docker-compose.yaml")
 [ -n "$OVERRIDE_FILE" ] && NEW_COMPOSE+=(-f "$OVERRIDE_FILE")
 (cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" --env-file "${TARGET_DIR}/.env" \
   "${NEW_COMPOSE[@]}" config --quiet) \
-  || die "新模板无法渲染，升级中止，当前配置与服务未修改"
+  || { rm -rf "$PRECHECK_DIR"; die "新模板无法渲染，升级中止，当前配置与服务未修改"; }
 NEW_VECTOR_SERVICES=$( (cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" \
   --env-file "${TARGET_DIR}/.env" "${NEW_COMPOSE[@]}" config --services) ) \
-  || die "无法解析新模板中的服务列表，升级中止"
+  || { rm -rf "$PRECHECK_DIR"; die "无法解析新模板中的服务列表，升级中止"; }
+rm -rf "$PRECHECK_DIR"
 NEW_VECTOR_SERVICES=$(printf '%s\n' "$NEW_VECTOR_SERVICES" | awk '/^vector-[0-9]+$/ {print}' | sort)
 [ -n "$NEW_VECTOR_SERVICES" ] || die "新模板中没有 Vector 服务，升级中止"
 LOST_VECTOR=""
@@ -193,6 +219,10 @@ mkdir -p "$BACKUP_DIR"
 BACKUP_DIR=$(cd "$BACKUP_DIR" && pwd)
 cp "${TARGET_DIR}/docker-compose.yaml" "${TARGET_DIR}/.env" "$BACKUP_DIR/" \
   || die "快照失败（compose/.env → ${BACKUP_DIR}）"
+if [ -f "${TARGET_DIR}/docker-compose.vector.yaml" ]; then
+  cp "${TARGET_DIR}/docker-compose.vector.yaml" "$BACKUP_DIR/" \
+    || die "快照失败（docker-compose.vector.yaml → ${BACKUP_DIR}）"
+fi
 if [ -n "$OVERRIDE_FILE" ]; then
   cp "$OVERRIDE_FILE" "$BACKUP_DIR/" || die "快照失败（override → ${BACKUP_DIR}）"
 fi
@@ -218,6 +248,11 @@ rm -rf "${TARGET_DIR}/config"
 cp -r "${SCRIPT_DIR}/config" "${TARGET_DIR}/config"
 # 更新 .env 中的 SWANLAB_VERSION 配置
 env_set SWANLAB_VERSION "$TARGET_VERSION" "${TARGET_DIR}/.env"
+# 实例数沿用升级前的值
+env_set VECTOR_REPLICAS "$REPLICAS" "${TARGET_DIR}/.env"
+render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" \
+  || die "渲染 Vector 服务失败（回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}）"
 
 # 检查并提示模板新增配置项
 MISSING_KEYS=""
