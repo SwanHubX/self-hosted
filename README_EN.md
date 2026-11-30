@@ -21,8 +21,8 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 - [🚄 Quick Start](#-quick-start)
 - [🖼️ Pulling Images](#-pulling-images)
 - [🚀 Upgrading](#-upgrading)
-- [🔌 SDK Compatibility](#-sdk-compatibility)
 - [🌟 Release Notes](#-release-notes)
+- [🔌 SDK Compatibility](#-sdk-compatibility)
 - [📚 Resources](#-resources)
 
 <br>
@@ -31,7 +31,7 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ### Docker-v2 Deployment (Recommended)
 
-We recommend `docker-v2`: multi-replica services with a Vector metrics pipeline, plus optional external data services.
+We recommend `docker-v2` for multi-replica services with a Vector metrics pipeline and optional external data services.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,22 +39,22 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, intranet deployment and [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment).
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, intranet deployment, and [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment).
 
 ### Docker Compose Single-Instance Deployment (Legacy)
 
-Recommended for single-node or small-to-medium team deployments. See [docker/README_EN.md](./docker/README_EN.md) and the [Docker Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/deploy.html) for configuration details.
+Recommended for single-node deployments and small-to-medium teams. See [docker/README_EN.md](./docker/README_EN.md) and the [Docker Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/deploy.html) for configuration details.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
 cd self-hosted/docker
 ```
 
-- **Global (Docker Hub registry):**
+- **Global (Docker Hub):**
   ```bash
   ./install-dockerhub.sh
   ```
-- **China Mainland (Mirror registry):**
+- **China mainland (mirror registry):**
   ```bash
   ./install.sh
   ```
@@ -109,48 +109,13 @@ cd docker
 ./upgrade.sh
 ```
 
-> 💡 **Registry Migration Note (upgrading from `< v3.3.0`):** Starting with `v3.3.0`, all infrastructure and application images are hosted under `repo.swanlab.cn`. During your first upgrade from an earlier release, `upgrade.sh` will automatically update the image references in `docker-compose.yaml` and pull the new images. You can clean up legacy images afterward with `docker image prune`.
-
-<br>
-
-## 🔌 SDK Compatibility
-
-The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/SwanLab) Python SDK versions for each self-hosted release:
-
-| Self-hosted Version | Supported SDK Version                     |
-| ------------------- | ----------------------------------------- |
-| v3.6.4              | v0.7.6 ~ v0.10.6                          |
-| v3.6.0              | v0.7.6 ~ v0.10.5                          |
-| v3.5.0              | v0.7.6 ~ v0.10.4                          |
-| v3.4.0              | v0.7.6 ~ v0.10.4                          |
-| v3.3.0              | v0.7.6 ~ v0.10.4                          |
-| v3.2.0              | v0.7.6 ~ v0.9.x                           |
-| v3.1.1              | v0.7.6 ~ v0.9.x                           |
-| v3.1.0              | v0.7.4 ~ v0.9.x                           |
-| v3.0.0              | v0.7.6 ~ v0.9.x                           |
-| v2.8.1              | v0.7.6 ~ v0.8.4                           |
-| v2.8.0              | v0.7.6 ~ v0.8.4                           |
-| v2.7.4              | v0.7.4 ~ v0.7.20                          |
-| v2.7.3              | v0.7.4 ~ v0.7.20                          |
-| v2.7.1              | v0.7.4 ~ v0.7.20                          |
-| v2.7.0              | v0.7.4 ~ v0.7.20                          |
-| v2.6.3              | v0.7.4 ~ v0.7.20                          |
-| v2.6.2              | v0.7.4 ~ v0.7.20                          |
-| v2.5.0              | v0.6.0 ~ v0.7.3                           |
-| v2.4                | v0.6.0 ~ v0.7.3                           |
-| v2.3                | v0.6.0 ~ v0.7.3                           |
-| v2.2                | v0.6.0 ~ v0.7.3 (except grouping feature) |
-| v2.1                | v0.6.0 ~ v0.7.3 (except grouping feature) |
-| v2.0                | v0.6.0 ~ v0.7.3 (except grouping feature) |
-| v1.3                | v0.6.0 ~ v0.7.3 (except grouping feature) |
-| v1.2                | v0.6.0 ~ v0.6.4                           |
-| v1.1                | v0.6.0 ~ v0.6.4                           |
+> 💡 **Registry migration note (when upgrading from `< v3.3.0`):** Starting with `v3.3.0`, all infrastructure and application images are hosted under `repo.swanlab.cn`. During your first upgrade from an earlier release, `upgrade.sh` will automatically update the image references in `docker-compose.yaml` and pull the new images. You can clean up legacy images afterward with `docker image prune`.
 
 <br>
 
 ## 🌟 Release Notes
 
-> 🤔 **How to upgrade from an old version**：After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.6.4`
+> 🤔 **How to upgrade from an old version**:After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.6.4`
 
 **v3.6.4 (2026.11.18)**
 
@@ -166,7 +131,7 @@ The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/Swa
 
 **v3.5.0 (2026.10.13)**
 
-- 📊 Added experiment focus feature: hovering over the corresponding legend or experiment automatically highlights it.
+- 📊 Added an experiment focus feature: hovering over a legend or experiment automatically highlights it.
 - 🦜 Optimized the experiment pinning feature in the sidebar, supporting more flexible experiment filtering methods.
 - 📉 Added experiment group aggregation settings.
 - 🐞 Fixed rendering anomalies in line charts when encountering extreme values of ±1e308.
@@ -280,7 +245,7 @@ The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/Swa
 - Feature: Line chart creation and editing features launched; configure charts with data source selection, supporting multiple metrics in the same chart
 - Feature: Add Tag feature for experiments
 - Feature: Support Log Scale for line graphs; support drag-and-drop grouping; add swanlab.OpenApi open interfaces
-- Feature: Add 「Default Space」 and 「Default Visibility」 configuration, used to specify that projects are created under the corresponding organization by default
+- Feature: Added "Default Space" and "Default Visibility" settings to choose the default organization for new projects.
 - Optimize: Fix data loss when uploading large amounts of metrics
 - Optimize: Greatly improve the performance when uploading metrics
 - BugFix: Fix the issue where some experiments cannot be automatically closed
@@ -288,6 +253,41 @@ The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/Swa
 **v1.1 (2025.4.27)**
 SwanLab images have been updated to v1.1. Users who are deploying for the first time can directly run `install.sh` to access v1.1, and users of the original v1 version can directly run `docker/upgrade.sh` to update and restart the `docker-compose.yaml`.
 </details>
+
+<br>
+
+## 🔌 SDK Compatibility
+
+The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/SwanLab) Python SDK versions for each self-hosted release:
+
+| Self-hosted Version | Supported SDK Versions                    |
+| ------------------- | ----------------------------------------- |
+| v3.6.4              | v0.7.6 ~ v0.10.6                          |
+| v3.6.0              | v0.7.6 ~ v0.10.5                          |
+| v3.5.0              | v0.7.6 ~ v0.10.4                          |
+| v3.4.0              | v0.7.6 ~ v0.10.4                          |
+| v3.3.0              | v0.7.6 ~ v0.10.4                          |
+| v3.2.0              | v0.7.6 ~ v0.9.x                           |
+| v3.1.1              | v0.7.6 ~ v0.9.x                           |
+| v3.1.0              | v0.7.4 ~ v0.9.x                           |
+| v3.0.0              | v0.7.6 ~ v0.9.x                           |
+| v2.8.1              | v0.7.6 ~ v0.8.4                           |
+| v2.8.0              | v0.7.6 ~ v0.8.4                           |
+| v2.7.4              | v0.7.4 ~ v0.7.20                          |
+| v2.7.3              | v0.7.4 ~ v0.7.20                          |
+| v2.7.1              | v0.7.4 ~ v0.7.20                          |
+| v2.7.0              | v0.7.4 ~ v0.7.20                          |
+| v2.6.3              | v0.7.4 ~ v0.7.20                          |
+| v2.6.2              | v0.7.4 ~ v0.7.20                          |
+| v2.5.0              | v0.6.0 ~ v0.7.3                           |
+| v2.4                | v0.6.0 ~ v0.7.3                           |
+| v2.3                | v0.6.0 ~ v0.7.3                           |
+| v2.2                | v0.6.0 ~ v0.7.3 (except grouping feature) |
+| v2.1                | v0.6.0 ~ v0.7.3 (except grouping feature) |
+| v2.0                | v0.6.0 ~ v0.7.3 (except grouping feature) |
+| v1.3                | v0.6.0 ~ v0.7.3 (except grouping feature) |
+| v1.2                | v0.6.0 ~ v0.6.4                           |
+| v1.1                | v0.6.0 ~ v0.6.4                           |
 
 <br>
 

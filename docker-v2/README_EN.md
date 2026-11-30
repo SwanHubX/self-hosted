@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | English
 
-`docker-v2` is the new Docker Compose self-hosted deployment. Compared with the [legacy single-instance docker setup](../docker/README_EN.md), it supports **multiple service replicas**, a **high-performance Vector metric buffer pipeline**, and **optional external database / object storage configuration**.
+`docker-v2` is the new Docker Compose-based self-hosted deployment. Compared with the [legacy single-instance Docker setup](../docker/README_EN.md), it supports **multiple service replicas**, a **high-performance Vector metrics pipeline**, and **optional external database and object storage configuration**.
 
 ## Table of Contents
 
@@ -22,9 +22,9 @@
 | ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | **Docker Engine**   | `>= 20.10`             | Install with [`../scripts/install-docker.sh`](../scripts/install-docker.sh)                                                   |
 | **Docker Compose**  | **`>= v2.24`**         | Required; upgrade with your package manager or [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) |
-| **Resources**       | **`>= 4 vCPU / 8 GB`** | Minimum recommendation; increase CPU and memory for high load or many concurrent experiments                                  |
-| **Free disk space** | **`>= 50 GiB`**        | Data partition; one Vector instance needs 40 GiB of buffer, plus 40 GiB for each additional instance                          |
-| **Network port**    | `8000` by default      | Web gateway entry point; customize with `-p`                                                                                  |
+| **Resources**       | **`>= 4 vCPU / 8 GB`** | Minimum; increase CPU and memory for high load or many concurrent experiments                                                 |
+| **Free disk space** | **`>= 50 GiB`**        | Data partition; each Vector instance needs 40 GiB for its buffer, plus 40 GiB for every additional instance                   |
+| **Network port**    | `8000` by default      | Web entry point; customize with `-p`                                                                                          |
 
 ---
 
@@ -39,7 +39,7 @@ git clone https://github.com/SwanHubX/self-hosted.git
 
 cd self-hosted/docker-v2
 
-# Interactive install (recommended: configure directory, port and external services as prompted)
+# Interactive installation (recommended); the script prompts for the run directory, port, and external services
 ./install.sh
 ```
 
@@ -50,7 +50,7 @@ cd self-hosted/docker-v2
 | `[run directory]` | `./swanlab` | First positional argument; stores the generated `.env`, `docker-compose.yaml` and `docker-compose.vector.yaml` |
 | `-d <path>`       | `./data`    | Data directory (relative to the run directory, or absolute)                                                    |
 | `-p <port>`       | `8000`      | Gateway port                                                                                                   |
-| `-s`              | off         | Skip prompts; deploy all data services locally                                                                 |
+| `-s`              | off         | Skip prompts and deploy all data services locally                                                              |
 | `-o, --offline`   | off         | Intranet mode: skip `pull` and verify that all required images are available locally                           |
 
 ### 2.2 Verify and Access
@@ -86,7 +86,7 @@ swanlab/
 ├── .env                          # Environment configuration and secrets (mode 600)
 ├── docker-compose.yaml           # Main compose file (overwritten on upgrade; do not edit)
 ├── docker-compose.vector.yaml    # Vector instances (rendered from VECTOR_REPLICAS; do not edit)
-├── docker-compose.override.yaml  # [Optional] Custom overrides (kept across upgrade and rollback)
+├── docker-compose.override.yaml  # [Optional] Custom overrides (preserved across upgrades and rollbacks)
 ├── config/                       # Traefik and Vector configuration
 ├── backups/                      # Backups for upgrades, migrations and configuration changes
 └── data/                         # postgres / redis / clickhouse / minio / vector-1..vector-N
@@ -118,7 +118,7 @@ cd self-hosted/docker-v2
 
 ### 4.1 Common Environment Variables
 
-They are defined in the `.env` file in the run directory. Changes take effect after `docker compose up -d`.
+These variables are defined in `.env` in the run directory. Changes take effect after running `docker compose up -d`.
 Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see [5. Daily Operations and Scaling](#5-daily-operations-and-scaling).
 
 | Variable               | Default       | Description                                                                                                  |
@@ -126,33 +126,33 @@ Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see 
 | `SWANLAB_VERSION`      | `3.6.4`       | Application image version (updated with every release)                                                       |
 | `EXPOSE_PORT`          | `8000`        | Gateway port                                                                                                 |
 | `DATA_PATH`            | `./data`      | Data directory                                                                                               |
-| `PUBLIC_HOST`          | empty         | Public domain (e.g. `https://swanlab.example.com`)                                                           |
-| `SERVER_REPLICAS` etc. | `<number>`    | Number of replicas for each SwanLab service                                                                  |
-| `VECTOR_REPLICAS`      | `1`           | Number of Vector instances (each has its own buffer directory; re-render with `configure.sh` after changing) |
+| `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                         |
+| `SERVER_REPLICAS` etc. | `<number>`    | Replica count for each SwanLab service                                                                       |
+| `VECTOR_REPLICAS`      | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing)      |
 | `DOCKER_SOCKET_PATH`   | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                                   |
 
 ### 4.2 External Database Services (PostgreSQL / Redis / ClickHouse / S3)
 
-SwanLab's infrastructure services can run either as local containers or as external instances, in any combination:
+SwanLab's infrastructure services can run as local containers, external instances, or a mix of both:
 
-- **Configure at install time**: run `./install.sh` and follow the prompts.
-- **Switch after install**: use `./configure.sh <run-directory>` (`--status` shows the current setup read-only).
+- **Configure during installation**: run `./install.sh` and follow the prompts.
+- **Change after installation**: use `./configure.sh <run-directory>` (`--status` shows the current setup without changing it).
 
 ```bash
 ./configure.sh ./swanlab --status   # show the current setup
-./configure.sh ./swanlab            # interactive switch (backs up .env and recreates affected containers)
-./configure.sh ./swanlab --vector 2 # change the Vector instance count only
+./configure.sh ./swanlab            # interactive change (backs up .env and recreates the affected containers)
+./configure.sh ./swanlab --vector 2 # change only the Vector instance count
 ```
 
-**Interaction conventions:**
+**Prompt behavior:**
 
-- Choose `1=local container` / `2=external instance` for each service; press Enter to keep the current setup, and switch only the services you need
-- The value in `[brackets]` is the current value from `.env`; press Enter to keep it. Enter a number (>= 1) for the Vector instance count
-- For external S3, you will be prompted for the endpoint, public/private bucket names, AccessKey/SecretKey, region, public domain, SSL, port and path-style (choose `y` for MinIO-compatible storage)
-- Switching only rewrites `.env` and recreates the affected containers; local data containers replaced by external services are stopped and removed (data directories are kept and can be switched back)
-- `COMPOSE_PROFILES` is maintained by the script; do not edit it manually
+- For each service, choose `1` for a local container or `2` for an external instance. Press Enter to keep the current setting; only the services you change are switched.
+- Values in `[brackets]` are the current `.env` values; press Enter to keep them. For the Vector instance count, enter a number (1 or greater).
+- For external S3, the script prompts for the endpoint, public and private bucket names, access key and secret key, region, public hostname, SSL, port, and path-style addressing (choose `y` for MinIO-compatible storage).
+- Switching only rewrites `.env` and recreates the affected containers. Local data containers replaced by external services are stopped and removed; their data directories are preserved so you can switch back.
+- The script manages `COMPOSE_PROFILES`; do not edit it manually.
 
-**Variables required for external services:**
+**Variables for external services:**
 
 | Service    | Variables                                                                                                                                      |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -161,7 +161,7 @@ SwanLab's infrastructure services can run either as local containers or as exter
 | ClickHouse | `CLICKHOUSE_HOST`, `CLICKHOUSE_HTTP_PORT`, `CLICKHOUSE_TCP_PORT`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`              |
 | S3         | `SS_STORAGE_TYPE=remote`; `S3_PUBLIC_*` / `S3_PRIVATE_*` (ENDPOINT, REGION, BUCKET, DOMAIN, ACCESS_KEY, SECRET_KEY, PORT, USE_SSL, PATH_STYLE) |
 
-> 📌 **Note**: `configure.sh` only changes data-layer connections and the Vector instance count; it **does not migrate data**. Prepare external databases and S3 buckets (bucket names are customizable and must be created in advance) before switching.
+> 📌 **Note**: `configure.sh` only changes connection settings and the Vector instance count; it **does not migrate data**. Create the external databases and S3 buckets (bucket names are customizable) before switching.
 
 ---
 
@@ -170,18 +170,18 @@ SwanLab's infrastructure services can run either as local containers or as exter
 - **Health check**: `./check.sh ./swanlab` (exit code `0` = healthy, `1` = failure, `2` = directory missing)
 - **Logs**: `cd ./swanlab && docker compose logs -f <service>`
 - **Service replicas**: edit `SERVER_REPLICAS` / `AUTH_REPLICAS` / `HOUSE_REPLICAS` / `NEXT_REPLICAS` in `.env`, then run `docker compose up -d`
-- **Vector instances**: each instance owns its buffer directory; **do not use `--scale`**. The instance count comes from `VECTOR_REPLICAS` in `.env`,
-  but the container definitions must be rendered into `docker-compose.vector.yaml` first, so use `configure.sh` (do not edit `.env` alone):
+- **Vector instances**: each instance has its own buffer directory; **do not use `--scale`**. The instance count is set by `VECTOR_REPLICAS` in `.env`,
+  but the container definitions must first be rendered into `docker-compose.vector.yaml`; use `configure.sh` instead of editing `.env` alone:
 
   ```bash
   ./configure.sh ./swanlab --vector 2   # scale out to 2 instances
-  ./configure.sh ./swanlab              # interactive: change data layer and instance count together
+  ./configure.sh ./swanlab              # interactive: change external services and instance count together
   ./configure.sh ./swanlab --status     # show the current instance count
   ```
 
   - Adding instances: new instances start with their own buffer directory and are added to the gateway load balancer automatically
   - Removing instances: the script pauses House, waits for Vector to finish sending buffered metrics, then removes the extra containers; `data/vector-N` directories are kept and no metrics are lost
-  - Each instance uses about 40 GiB of buffer (4 × 10 GiB); check free disk space before changing the count
+  - Each instance uses about 40 GiB for buffering (4 × 10 GiB); check free disk space before changing the count
 
 ---
 
@@ -190,10 +190,10 @@ SwanLab's infrastructure services can run either as local containers or as exter
 An upgrade causes a brief service interruption. Run it in a maintenance window and notify users in advance.
 
 ```bash
-# 1. Read-only pre-check
+# 1. Pre-flight check (read-only)
 ./upgrade.sh ./swanlab --check
 
-# 2. Run the upgrade (backs up the configuration, waits for Vector to finish sending buffered metrics, and runs database migrations; VECTOR_REPLICAS keeps its previous value)
+# 2. Run the upgrade (backs up the configuration, waits for Vector to finish sending buffered metrics, and runs database migrations; VECTOR_REPLICAS is unchanged)
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # intranet mode (skip pulls)
 ./upgrade.sh ./swanlab --version 3.6.4 # target version
@@ -212,9 +212,9 @@ An upgrade causes a brief service interruption. Run it in a maintenance window a
 
 Migrate a legacy `docker/` (fluent-bit) deployment to `docker-v2` with minimal downtime.
 
-- **Prerequisites**: the legacy containers must be running and healthy; if you need external services, run `migrate.sh` first and then use `configure.sh` to switch the data layer.
+- **Prerequisites**: the legacy containers must be running and healthy. If you need external services, run `migrate.sh` first, then use `configure.sh` to switch to them.
 - **Argument**: pass the **run directory** created by the legacy installer (usually `swanlab`, containing `.env`, `docker-compose.yaml` and `data/`), not the `docker/` template directory in the repository.
-- **Scope**: only "legacy all-local → docker-v2 all-local" is supported. If the legacy deployment already used external services, automatic migration is not supported; migrate first and then switch with `configure.sh`.
+- **Scope**: only migrations from an all-local legacy deployment to an all-local docker-v2 deployment are supported. If the legacy deployment already uses external services, automatic migration is not supported. Migrate first, then switch to the external services with `configure.sh`.
 
 ```bash
 ./migrate.sh <path_to_swanlab>                            # in-place migration (database files stay in place)
