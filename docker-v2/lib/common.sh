@@ -516,9 +516,12 @@ wait_vector_buffers_drained() {
 clickhouse_exec() {
   local run_dir="$1" sql="$2" user pass
   user=$(env_get CLICKHOUSE_USER "$run_dir/.env")
+  # 本机模式 .env 留空，clickhouse 服务固定以 swanlab 运行
+  user="${user:-swanlab}"
   pass=$(env_get CLICKHOUSE_PASSWORD "$run_dir/.env")
+  # </dev/null：避免 exec 吞掉调用方循环的 stdin（如批量设置 TTL 时）
   (cd "$run_dir" && docker compose exec -T clickhouse \
-    clickhouse-client --user "$user" --password "$pass" --query "$sql")
+    clickhouse-client --user "$user" --password "$pass" --query "$sql" < /dev/null)
 }
 
 # 系统日志表统一 7 天 TTL，按分区异步回收，不重写历史数据。
