@@ -553,8 +553,23 @@ detect_and_run_docker_compose() {
     "${compose_cmd[@]}" up -d
 }
 
+# 镜像拉取偶发网络重置时重试，避免半启动后进入长时间健康检查
+start_docker_compose_with_retry() {
+    local max_attempts=3 attempt=1
+    until detect_and_run_docker_compose; do
+        if [ "$attempt" -ge "$max_attempts" ]; then
+            echo "❌ Failed to start Docker services after ${max_attempts} attempts." >&2
+            echo "💡 Check registry connectivity and Docker logs, then rerun this script." >&2
+            exit 1
+        fi
+        attempt=$((attempt + 1))
+        echo "⚠️  Starting Docker services failed; retrying (${attempt}/${max_attempts}) in 5s..." >&2
+        sleep 5
+    done
+}
+
 # start docker services
-detect_and_run_docker_compose
+start_docker_compose_with_retry
 
 echo "⏳ Waiting for services to become healthy..."
 
