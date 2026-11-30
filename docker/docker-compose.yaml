@@ -55,6 +55,9 @@ services:
     <<: *common
     image: repo.swanlab.cn/self-hosted/redis-stack:7.2.0-v15
     container_name: swanlab-redis
+    # 开启 AOF（everysec：最坏丢约 1 秒），会话/缓存重启后可恢复
+    environment:
+      REDIS_ARGS: "--appendonly yes --appendfsync everysec"
     volumes:
       - ./data/redis:/data
     healthcheck:

@@ -89,6 +89,9 @@ services:
     <<: *common
     profiles: ["redis"]
     image: repo.swanlab.cn/self-hosted/redis-stack:7.4.0-v8
+    # 开启 AOF（everysec：最坏丢约 1 秒），会话/缓存重启后可恢复
+    environment:
+      REDIS_ARGS: "--appendonly yes --appendfsync everysec"
     volumes:
       - ${DATA_PATH:-./data}/redis:/data
     healthcheck:
