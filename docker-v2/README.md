@@ -1,5 +1,7 @@
 # SwanLab Self-Hosted 部署指南（docker-v2）
 
+[English](./README_EN.md) | 简体中文
+
 `docker-v2` 是新版的 Docker Compose 私有化部署方案。相比[旧版 docker 单实例方案](../docker/README.md) ，支持**业务服务多副本**、**Vector 高性能指标缓冲管道**以及**数据库/对象存储按需外接配置**。
 
 ## 目录
@@ -86,7 +88,7 @@ swanlab/
 ├── docker-compose.vector.yaml    # Vector 实例（由 VECTOR_REPLICAS 渲染，请勿直接修改）
 ├── docker-compose.override.yaml  # [可选] 自定义覆盖配置（升级与回滚自动保留）
 ├── config/                       # Traefik 与 Vector 配置
-├── backups/                      # 升级、迁移与配置变更快照
+├── backups/                      # 升级、迁移与配置变更备份
 └── data/                         # postgres / redis / clickhouse / minio / vector-1..vector-N
 ```
 
@@ -178,7 +180,7 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
   ```
 
   - 扩容：新实例带独立缓冲目录启动，网关自动纳入负载均衡
-  - 缩容：脚本会先暂停 House、排空 Vector 缓冲，再删除多余实例的容器，`data/vector-N` 目录保留，不会丢指标
+  - 缩容：脚本会先暂停 House、等待 Vector 把缓冲的指标发送完，再删除多余实例的容器，`data/vector-N` 目录保留，不会丢指标
   - 每个实例约占 40 GiB 缓冲（4 × 10 GiB），调整前请确认数据分区余量
 
 ---
@@ -191,15 +193,17 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 # 1. 升级前只读体检
 ./upgrade.sh ./swanlab --check
 
-# 2. 执行升级（快照配置、排空 Vector 缓冲、执行数据库迁移；VECTOR_REPLICAS 沿用升级前的值）
+# 2. 执行升级（备份配置、等待 Vector 把缓冲的指标发送完、执行数据库迁移；VECTOR_REPLICAS 沿用升级前的值）
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # 离线模式
 ./upgrade.sh ./swanlab --version 3.6.4 # 指定目标版本
 
-# 3. 异常回滚（恢复配置与镜像版本，不改动数据库）
+# 3. 手动回滚（恢复配置与镜像版本，不改动数据库）
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<时间戳>/
 ```
 
+> 升级失败时不会自动回滚：脚本会保留配置备份并退出，是否回滚由你决定。
+>
 > 回滚只恢复配置与镜像版本，不改动数据库。数据库结构保持前向兼容，回滚后的旧版本仍可正常运行。
 
 ---

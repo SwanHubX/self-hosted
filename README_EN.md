@@ -8,7 +8,7 @@
 
 <h1>SwanLab Self-Hosted</h1>
 
-Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in air-gapped environments
+Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in environments without internet access
 
 <a href="https://swanlab.cn">🔥 SwanLab Online</a> · <a href="https://docs.swanlab.cn/en/self_host/kubernetes/deploy.html">📃 Documentation</a> · <a href="https://github.com/SwanHubX/self-hosted/issues">Report an Issue</a> · <a href="https://hub.docker.com/search?q=swanlab">Docker Hub</a>
 
@@ -19,6 +19,7 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 ## 📖 Table of Contents
 
 - [🚄 Quick Start](#-quick-start)
+- [🖼️ Pulling Images](#-pulling-images)
 - [🚀 Upgrading](#-upgrading)
 - [🔌 SDK Compatibility](#-sdk-compatibility)
 - [🌟 Release Notes](#-release-notes)
@@ -38,7 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Once installed, open `http://<server-ip>:8000`. See [docker-v2/README.md](./docker-v2/README.md) for scaling, external databases, offline deployment and [migration of existing deployments](./docker-v2/README.md#7-旧版-docker-部署实例迁移).
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, intranet deployment and [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment).
 
 ### Docker Compose Single-Instance Deployment (Legacy)
 
@@ -64,6 +65,26 @@ For production-grade, high-availability cluster deployments, refer to the [Kuber
 
 <br>
 
+## 🖼️ Pulling Images
+
+Pull images ahead of deployment or upgrade to reduce downtime. For intranet environments or hosts without internet access, bundle the images and copy the archive to the target host.
+
+```bash
+cd self-hosted/scripts
+
+./pull-images.sh --v2         # pull all docker-v2 images
+./pull-images.sh --v2 --list  # print the image list only
+./pull-images.sh --v2 --save  # pull and save to swanlab_images.tar (for intranet deployment)
+
+./pull-images.sh              # legacy docker (fluent-bit) images
+```
+
+- Image tags match `SWANLAB_VERSION` in `docker-v2/.env`; run `git pull` first so the script's image list matches the target release
+- Both `docker-v2/upgrade.sh` and the legacy `docker/upgrade.sh` pull images before restarting. If a pull fails, docker-v2 falls back to locally available images and proceeds only when all required images are present; the legacy script aborts. In both cases, running services are left untouched.
+- Load the bundle on the target host: `docker load -i swanlab_images.tar`
+
+<br>
+
 ## 🚀 Upgrading
 
 ### Docker-v2 Deployment Upgrade
@@ -76,7 +97,7 @@ cd docker-v2
 ./upgrade.sh ./swanlab
 ```
 
-`./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README.md](./docker-v2/README.md)).
+`./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
 
 ### Legacy Single-Instance Deployment Upgrade
 
@@ -272,7 +293,7 @@ SwanLab images have been updated to v1.1. Users who are deploying for the first 
 
 ## 📚 Resources
 
-- [Air-Gapped (Offline) Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/offline-deployment.html)
+- [Deployment Without Internet Access](https://docs.swanlab.cn/en/self_host/docker/offline-deployment.html)
 - [Alibaba Cloud Compute Nest Deployment](https://docs.swanlab.cn/en/self_host/alibabacloud-computenest.html)
 - [Tencent Cloud Marketplace Deployment](https://docs.swanlab.cn/en/self_host/tencentcloud-app.html)
 - [Frequently Asked Questions (FAQ)](https://docs.swanlab.cn/en/self_host/kubernetes/faq.html)

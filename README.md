@@ -19,6 +19,7 @@ SwanLab 私有化部署方案，支持 Docker Compose、Kubernetes 及纯离线�
 ## 📖 目录
 
 - [🚄 快速部署](#-快速部署)
+- [🖼️ 镜像拉取](#-镜像拉取)
 - [🚀 版本升级](#-版本升级)
 - [🔌 SDK 版本兼容性](#-sdk-版本兼容性)
 - [🌟 版本更新日志](#-版本更新日志)
@@ -61,6 +62,26 @@ cd self-hosted/docker
 ### Kubernetes 部署
 
 适用于生产级高可用集群部署，请参考 [Kubernetes 部署文档](https://docs.swanlab.cn/self_host/kubernetes/deploy.html)。
+
+<br>
+
+## 🖼️ 镜像拉取
+
+部署或升级前可先拉取镜像，减少升级停机时间；离线环境可打包后拷贝到目标机器。
+
+```bash
+cd self-hosted/scripts
+
+./pull-images.sh --v2         # 拉取 docker-v2 全部镜像
+./pull-images.sh --v2 --list  # 只查看镜像清单，不执行拉取
+./pull-images.sh --v2 --save  # 拉取并打包为 swanlab_images.tar（离线部署）
+
+./pull-images.sh              # 旧版 docker（fluent-bit 架构）镜像
+```
+
+- 镜像 tag 与 `docker-v2/.env` 的 `SWANLAB_VERSION` 对应；升级前先 `git pull` 更新脚本中的镜像清单
+- `docker-v2/upgrade.sh` 与旧版 `docker/upgrade.sh` 会在重启前先拉取镜像；拉取失败时，docker-v2 回退校验本地镜像，齐全才继续，旧版直接中止。两种情况下现有服务都保持运行
+- 离线机器加载：`docker load -i swanlab_images.tar`
 
 <br>
 
