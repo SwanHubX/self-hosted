@@ -1,6 +1,16 @@
-# SwanLab Self-Hosted 部署指南（docker-v2）
+<div align="center">
 
-[English](./README_EN.md) | 简体中文
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../readme_files/swanlab-logo-single-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../readme_files/swanlab-logo-single.svg">
+  <img alt="SwanLab" src="../readme_files/swanlab-logo-single.svg" width="70" height="70">
+</picture>
+
+<h1>SwanLab Self-Hosted</h1>
+
+中文 / [English](./README_EN.md)
+
+</div>
 
 `docker-v2` 是新版的 Docker Compose 私有化部署方案。相比[旧版 docker 单实例方案](../docker/README.md) ，支持**业务服务多副本**、**Vector 高性能指标缓冲管道**以及**数据库/对象存储按需外接配置**。
 
@@ -148,8 +158,8 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 
 - 每项先选 `1=本机容器` / `2=外部实例`，直接回车保持当前形态，可只切换其中几项
 - 提示中的 `[值]` 是 `.env` 中的当前值，回车即保持；Vector 实例数直接输入数字（≥ 1）
-- 外接 S3 会依次询问 endpoint、公开/私有桶名、AccessKey/SecretKey、region、公开访问域名、SSL、端口和 path-style（MinIO 兼容存储选 `y`）
-- 切换只改写 `.env` 并重建受影响容器；已切到外部的本机数据容器会被停止并删除（数据目录保留，可回切）
+- 外接 S3 会依次询问 endpoint、公开/私有桶名、AccessKey/SecretKey、region、公开访问域名、SSL、端口和 path-style（MinIO 兼容存储需要选 `y`）
+- 切换只改写 `.env` 并重建受影响容器；已切到外部的本机数据容器会被停止并删除（数据目录保留，可随时切换回本地）
 - `COMPOSE_PROFILES` 由脚本自动维护，无需手工增删
 
 **外接时需要填写的变量：**

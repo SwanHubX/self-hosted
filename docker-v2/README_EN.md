@@ -1,6 +1,16 @@
-# SwanLab Self-Hosted Deployment Guide (docker-v2)
+<div align="center">
 
-[简体中文](./README.md) | English
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../readme_files/swanlab-logo-single-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../readme_files/swanlab-logo-single.svg">
+  <img alt="SwanLab" src="../readme_files/swanlab-logo-single.svg" width="70" height="70">
+</picture>
+
+<h1>SwanLab Self-Hosted</h1>
+
+[简体中文](./README.md) / English
+
+</div>
 
 `docker-v2` is the new Docker Compose-based self-hosted deployment. Compared with the [legacy single-instance Docker setup](../docker/README_EN.md), it supports **multiple service replicas**, a **high-performance Vector metrics pipeline**, and **optional external database and object storage configuration**.
 
