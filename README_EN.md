@@ -28,7 +28,19 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ## 🚄 Quick Start
 
-### Docker Compose Single-Instance Deployment
+### Docker-v2 Deployment (Recommended)
+
+We recommend `docker-v2`: multi-replica services with a Vector metrics pipeline, plus optional external data services.
+
+```bash
+git clone https://github.com/swanhubx/self-hosted.git
+cd self-hosted/docker-v2
+./install.sh
+```
+
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README.md](./docker-v2/README.md) for scaling, external databases, offline deployment and [migration of existing deployments](./docker-v2/README.md#7-旧版-docker-部署实例迁移).
+
+### Docker Compose Single-Instance Deployment (Legacy)
 
 Recommended for single-node or small-to-medium team deployments. See [docker/README_EN.md](./docker/README_EN.md) and the [Docker Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/deploy.html) for configuration details.
 
@@ -54,7 +66,21 @@ For production-grade, high-availability cluster deployments, refer to the [Kuber
 
 ## 🚀 Upgrading
 
-Pull the latest changes from the repository and run the upgrade script in the `docker` directory to perform an in-place upgrade:
+### Docker-v2 Deployment Upgrade
+
+Pull the latest changes and run the upgrade script from the `docker-v2` directory:
+
+```bash
+git pull
+cd docker-v2
+./upgrade.sh ./swanlab
+```
+
+`./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README.md](./docker-v2/README.md)).
+
+### Legacy Single-Instance Deployment Upgrade
+
+Pull the latest changes and run the upgrade script in the `docker` directory to perform an in-place upgrade:
 
 ```bash
 git pull

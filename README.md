@@ -28,7 +28,19 @@ SwanLab 私有化部署方案，支持 Docker Compose、Kubernetes 及纯离线�
 
 ## 🚄 快速部署
 
-### Docker Compose 单实例部署
+### Docker-v2 部署（推荐）
+
+推荐使用 `docker-v2`：支持业务服务多副本、Vector 指标管道，数据层可按需外接。
+
+```bash
+git clone https://github.com/swanhubx/self-hosted.git
+cd self-hosted/docker-v2
+./install.sh
+```
+
+安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、外接数据库、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)；存量服务迁移见 [迁移说明](./docker-v2/README.md#7-旧版-docker-部署实例迁移)。
+
+### Docker Compose 单实例部署（旧版）
 
 适用于单机中小规模团队快速部署。详细配置说明请参考 [docker/README.md](./docker/README.md) 或 [Docker 部署文档](https://docs.swanlab.cn/self_host/docker/deploy.html)。
 
@@ -53,6 +65,20 @@ cd self-hosted/docker
 <br>
 
 ## 🚀 版本升级
+
+### Docker-v2 部署升级
+
+拉取最新仓库代码后，进入 `docker-v2` 目录执行升级脚本：
+
+```bash
+git pull
+cd docker-v2
+./upgrade.sh ./swanlab
+```
+
+`./swanlab` 为默认运行目录，安装时自定义请替换。升级会短暂中断服务，支持 `--check` 预检与 `--rollback` 回滚，详见 [docker-v2/README.md](./docker-v2/README.md#6-升级与回滚)。
+
+### 旧版单实例部署升级
 
 拉取最新仓库代码后，进入 `docker` 目录执行升级脚本即可无缝更新并重启服务：
 
