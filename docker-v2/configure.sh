@@ -73,7 +73,7 @@ if [ "$STATUS_ONLY" -eq 1 ]; then
 fi
 
 if [ ! -t 0 ]; then
-  die "configure.sh 需要交互终端（非交互环境请编辑 ${ENV_FILE} 后执行 docker compose up -d）"
+  die "configure.sh 需要交互终端（非交互环境请编辑 ${ENV_FILE} 后执行 docker compose up -d，并用 docker compose rm -f -s 清理切换前的本机数据容器）"
 fi
 
 # 变更操作需要 docker；--status 只读路径已在上方退出，不受 daemon 状态门控
@@ -93,7 +93,8 @@ if [ -z "$VECTOR_NEW" ]; then
 fi
 
 if [ -z "$VECTOR_NEW" ]; then
-  read -r -p "Vector 实例数 [${CUR_VECTOR}]（回车=保持；每个实例独占缓冲目录）: " ANS_VECTOR
+  echo "  每个实例独占一个缓冲目录（约 40 GiB），扩容前请确认磁盘余量"
+  read -r -p "Vector 实例数 [${CUR_VECTOR}]（输入数字，回车=保持当前值）: " ANS_VECTOR
   VECTOR_NEW="${ANS_VECTOR:-$CUR_VECTOR}"
 fi
 VECTOR_NEW=$(printf '%s' "$VECTOR_NEW" | tr -d '[:space:]')
@@ -248,12 +249,20 @@ case "$ANS" in
     ;;
   2)
     if [ "$sst" != "remote" ]; then
-      log_warn "本机 → 外接：需预先在外部存储创建桶 swanlab-public（公共读）/ swanlab-private（私有）"
+      log_warn "本机 → 外接：需预先在外部存储创建公开桶（公共读）与私有桶（私有）"
     fi
     read -r -p "   公开桶 endpoint S3_PUBLIC_ENDPOINT (如 s3.example.com): " V_EP
     [ -z "$V_EP" ] && die "外接 S3 必须提供 endpoint"
     read -r -p "   私有桶 endpoint (回车 = 同公开桶): " V_EPP
     [ -z "$V_EPP" ] && V_EPP="$V_EP"
+    cur_bucket_pub=$(env_get S3_PUBLIC_BUCKET "$ENV_FILE"); [ -n "$cur_bucket_pub" ] || cur_bucket_pub="swanlab-public"
+    cur_bucket_priv=$(env_get S3_PRIVATE_BUCKET "$ENV_FILE"); [ -n "$cur_bucket_priv" ] || cur_bucket_priv="swanlab-private"
+    read -r -p "   公开桶名称 [${cur_bucket_pub}]（回车=保持 .env 当前值）: " V_BUCKET_PUB
+    [ -z "$V_BUCKET_PUB" ] && V_BUCKET_PUB="$cur_bucket_pub"
+    read -r -p "   私有桶名称 [${cur_bucket_priv}]（回车=保持 .env 当前值）: " V_BUCKET_PRIV
+    [ -z "$V_BUCKET_PRIV" ] && V_BUCKET_PRIV="$cur_bucket_priv"
+    validate_s3_bucket "$V_BUCKET_PUB" "公开桶名"
+    validate_s3_bucket "$V_BUCKET_PRIV" "私有桶名"
     read -r -p "   AccessKey: " V_AK
     [ -z "$V_AK" ] && die "外接 S3 必须提供 AccessKey"
     read -r -p "   SecretKey: " V_SK
@@ -268,6 +277,10 @@ case "$ANS" in
     V_DPORT=443; [ "$V_SSL" = "false" ] && V_DPORT=80
     read -r -p "   端口 [${V_DPORT}]: " V_PORT
     [ -z "$V_PORT" ] && V_PORT="$V_DPORT"
+    cur_path_style="false"; [ "$sst" = "remote" ] && cur_path_style=$(env_get S3_PUBLIC_PATH_STYLE "$ENV_FILE")
+    read -r -p "   使用 path-style 寻址? (y/N，MinIO 兼容存储选 y) [${cur_path_style:-false}]（回车=保持）: " ANS_PS
+    V_PATH_STYLE="${ANS_PS:-${cur_path_style:-false}}"
+    case "$V_PATH_STYLE" in [Yy]|true|TRUE) V_PATH_STYLE="true" ;; *) V_PATH_STYLE="false" ;; esac
     PROFILES=$(profile_remove "$PROFILES" minio)
     env_set SS_STORAGE_TYPE "remote" "$ENV_FILE"
     env_set S3_PUBLIC_ENDPOINT "$V_EP" "$ENV_FILE"
@@ -281,11 +294,12 @@ case "$ANS" in
     env_set S3_PRIVATE_PORT "$V_PORT" "$ENV_FILE"
     env_set S3_PUBLIC_USE_SSL "$V_SSL" "$ENV_FILE"
     env_set S3_PRIVATE_USE_SSL "$V_SSL" "$ENV_FILE"
-    # 外接默认 virtual-hosted 路径风格
-    env_set S3_PUBLIC_PATH_STYLE "false" "$ENV_FILE"
-    env_set S3_PRIVATE_PATH_STYLE "false" "$ENV_FILE"
+    env_set S3_PUBLIC_BUCKET "$V_BUCKET_PUB" "$ENV_FILE"
+    env_set S3_PRIVATE_BUCKET "$V_BUCKET_PRIV" "$ENV_FILE"
+    env_set S3_PUBLIC_PATH_STYLE "$V_PATH_STYLE" "$ENV_FILE"
+    env_set S3_PRIVATE_PATH_STYLE "$V_PATH_STYLE" "$ENV_FILE"
     mark_change "SS_STORAGE_TYPE S3_*"
-    echo "   ✅ S3 → 外部对象存储（path-style=false；MinIO 兼容存储可配置 S3_*_PATH_STYLE=true）"
+    echo "   ✅ S3 → 外部对象存储（桶: ${V_BUCKET_PUB} / ${V_BUCKET_PRIV}，path-style=${V_PATH_STYLE}）"
     ;;
 esac
 }
@@ -325,8 +339,14 @@ validate_env "$ENV_FILE" || die "配置校验未通过：请检查上方报错�
 if [ "$SCALE_DOWN" -eq 1 ]; then
   log_info "缩减实例前暂停 House 并排空 Vector 缓冲（数据目录保留，不会丢指标）..."
   pause_house "$TARGET_DIR" || die "暂停 House 失败：实例数未生效，请排查后重跑"
-  wait_vector_buffers_drained "$TARGET_DIR" \
-    || die "缓冲未排空，实例数未生效；请恢复下游后重跑 ./configure.sh ${TARGET_DIR} --vector ${VECTOR_NEW}"
+  if ! wait_vector_buffers_drained "$TARGET_DIR"; then
+    log_warn "各 sink 当前积压："
+    vector_buffer_report "$TARGET_DIR" || true
+    log_warn "恢复 House（Vector 配置未变更）..."
+    resume_house "$TARGET_DIR" \
+      || log_err "恢复 House 失败，请手动执行: cd ${TARGET_DIR} && docker compose start swanlab-house"
+    die "实例数未变更；请检查 ClickHouse 可用性与 Vector 日志后重试"
+  fi
 fi
 
 render_vector_services "$TARGET_DIR" "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" \
@@ -338,6 +358,13 @@ echo
 read -r -p "是否执行 docker compose up -d 使配置生效? (Y/n): " ANS_UP
 if [[ -z "$ANS_UP" || "$ANS_UP" =~ ^[Yy]$ ]]; then
   log_info "重建服务（docker compose up -d）..."
+  # 需要清理容器时，先确认项目内没有其他目录的部署，避免误删
+  if [ "$RECONFIG" -eq 1 ] || [ "$SCALE_DOWN" -eq 1 ]; then
+    proj=$(env_get COMPOSE_PROJECT_NAME "$ENV_FILE")
+    if [ -n "$proj" ] && foreign_project_container "$TARGET_DIR" "$proj"; then
+      die "项目 ${proj} 存在其他目录创建的容器: ${FOREIGN_CONTAINER}（${FOREIGN_WD}）；请先停止该部署后重试"
+    fi
+  fi
   if [ "$SCALE_DOWN" -eq 1 ]; then
     (cd "${TARGET_DIR}" && docker compose up -d --remove-orphans) \
       || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"
@@ -345,9 +372,23 @@ if [[ -z "$ANS_UP" || "$ANS_UP" =~ ^[Yy]$ ]]; then
     (cd "${TARGET_DIR}" && docker compose up -d) \
       || die "up -d 失败：配置已写入 ${ENV_FILE}，可手动排查后重试"
   fi
+  # 切到外部的数据服务不再受 profile 管理，up 不会动它们的旧容器，需显式停止并删除
+  if [ "$RECONFIG" -eq 1 ]; then
+    stale_services=()
+    has_profile postgres   || stale_services+=(postgres)
+    has_profile redis      || stale_services+=(redis)
+    has_profile clickhouse || stale_services+=(clickhouse)
+    [ "$(env_get SS_STORAGE_TYPE "$ENV_FILE")" = "remote" ] && stale_services+=(minio minio-init)
+    if [ ${#stale_services[@]} -gt 0 ]; then
+      log_info "清理已切换到外部的本机容器: ${stale_services[*]}"
+      (cd "${TARGET_DIR}" && docker compose rm -f -s "${stale_services[@]}") \
+        || log_warn "旧容器清理失败，可手动执行: cd ${TARGET_DIR} && docker compose rm -f -s ${stale_services[*]}"
+    fi
+  fi
   wait_services_healthy "${TARGET_DIR}" || exit 1
   log_ok "配置已生效（变更前 .env 备份于 ${BACKUP_DIR}）"
 else
   log_info "已跳过生效步骤：配置已写入 ${ENV_FILE}，可执行 cd ${TARGET_DIR} && docker compose up -d 生效"
+  [ "$RECONFIG" -eq 1 ] && log_warn "切换外接后本机数据容器不会自动删除，可执行 cd ${TARGET_DIR} && docker compose rm -f -s <已切换的服务名> 清理"
   [ "$SCALE_DOWN" -eq 1 ] && log_warn "注意：House 已被暂停，执行上面命令后会重新启动"
 fi

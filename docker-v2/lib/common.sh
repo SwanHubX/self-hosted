@@ -166,16 +166,31 @@ env_get() {
 }
 
 # 环境变量校验：检查配置项完整性与数据源模式一致性
+# S3 桶名：3-63 位，小写字母/数字/./-，首尾为字母或数字，不能含连续点
+is_valid_s3_bucket() {
+  local name="$1"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] && [[ "$name" != *".."* ]]
+}
+
+validate_s3_bucket() {
+  local name="$1" label="${2:-S3 桶名}"
+  is_valid_s3_bucket "$name" \
+    || die "${label}不合法: ${name}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）"
+}
+
+# profile 列表（逗号分隔）是否包含指定项
+profile_enabled() {
+  local list="$1" name="$2"
+  case ",${list}," in *",${name},"*) return 0 ;; esac
+  return 1
+}
+
 validate_env() {
   local envfile="$1"
   [ -f "$envfile" ] || die ".env 不存在: ${envfile}"
 
   local profiles
   profiles=$(env_get COMPOSE_PROFILES "$envfile")
-  has_profile() {
-    case ",${profiles}," in *",$1,"*) return 0 ;; esac
-    return 1
-  }
 
   local errors=0 v
 
@@ -192,7 +207,7 @@ validate_env() {
   fi
 
   v=$(env_get DATABASE_URL "$envfile")
-  if has_profile postgres; then
+  if profile_enabled "$profiles" postgres; then
     [ -n "$v" ] && log_warn "postgres 为本机部署，但 DATABASE_URL 已填写（将连外部实例，本机容器空转）"
     [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "本机 postgres 需要 POSTGRES_PASSWORD"; errors=$((errors + 1)); }
   else
@@ -200,14 +215,14 @@ validate_env() {
   fi
 
   v=$(env_get REDIS_URL "$envfile")
-  if has_profile redis; then
+  if profile_enabled "$profiles" redis; then
     [ -n "$v" ] && log_warn "redis 为本机部署，但 REDIS_URL 已填写（将连外部实例，本机容器空转）"
   else
     [ -z "$v" ] && { log_err "外接 redis：REDIS_URL 不能为空（或把 redis 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
   fi
 
   v=$(env_get CLICKHOUSE_HOST "$envfile")
-  if has_profile clickhouse; then
+  if profile_enabled "$profiles" clickhouse; then
     [ -n "$v" ] && log_warn "clickhouse 为本机部署，但 CLICKHOUSE_HOST 已填写（house/vector 将连外部实例）"
     [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "本机 clickhouse 需要 CLICKHOUSE_PASSWORD"; errors=$((errors + 1)); }
   else
@@ -223,11 +238,11 @@ validate_env() {
   sst=$(env_get SS_STORAGE_TYPE "$envfile")
   case "$sst" in
     local)
-      has_profile minio || { log_err "SS_STORAGE_TYPE=local 需要 minio 在 COMPOSE_PROFILES 中"; errors=$((errors + 1)); }
+      profile_enabled "$profiles" minio || { log_err "SS_STORAGE_TYPE=local 需要 minio 在 COMPOSE_PROFILES 中"; errors=$((errors + 1)); }
       [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "本机 minio 需要 MINIO_ROOT_PASSWORD"; errors=$((errors + 1)); }
       ;;
     remote)
-      has_profile minio && { log_err "SS_STORAGE_TYPE=remote 时不应保留 minio profile（请从 COMPOSE_PROFILES 移除）"; errors=$((errors + 1)); }
+      profile_enabled "$profiles" minio && { log_err "SS_STORAGE_TYPE=remote 时不应保留 minio profile（请从 COMPOSE_PROFILES 移除）"; errors=$((errors + 1)); }
       # 校验外接 S3 必需参数
       missing=""
       [ -z "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] && missing="${missing} S3_PUBLIC_ENDPOINT"
@@ -238,6 +253,10 @@ validate_env() {
       [ -z "$(env_get S3_ACCESS_KEY "$envfile")" ] && missing="${missing} S3_ACCESS_KEY"
       [ -z "$(env_get S3_SECRET_KEY "$envfile")" ] && missing="${missing} S3_SECRET_KEY"
       [ -n "$missing" ] && { log_err "SS_STORAGE_TYPE=remote 缺少必要变量:${missing}（桶需预先创建）"; errors=$((errors + 1)); }
+      local b
+      for b in "$(env_get S3_PUBLIC_BUCKET "$envfile")" "$(env_get S3_PRIVATE_BUCKET "$envfile")"; do
+        is_valid_s3_bucket "$b" || { log_err "S3 桶名不合法: ${b:-<空>}"; errors=$((errors + 1)); }
+      done
       # 校验外接 S3 端口配置
       if [ "$(env_get S3_PUBLIC_PORT "$envfile")" = "9000" ] && [ "$(env_get S3_PUBLIC_USE_SSL "$envfile")" = "false" ]; then
         log_warn "外接 S3 端口 9000 且未启用 SSL，请确认与外部存储实际配置一致"
@@ -396,6 +415,11 @@ pause_house() {
   (cd "$1" && docker compose stop --timeout 60 swanlab-house) || return 1
 }
 
+resume_house() {
+  # --no-deps：只恢复 House，不连带启动其他已停止的服务
+  (cd "$1" && docker compose start --no-deps swanlab-house) || return 1
+}
+
 # 按当前配置停止 Vector 容器
 stop_vector_services() {
   local run_dir="$1" services service ids id running project
@@ -460,29 +484,58 @@ vector_downstream_ready() {
   ')
 }
 
-# 首次写入前用量指标可能不存在；四个 sink 均确认零积压才算排空，异常样本按未排空处理。
+# Vector 0.61 的 disk buffer 不再暴露 buffer_size_* 指标，改用 sink 组件计数判断积压：
+# received - sent - discarded = 0 即缓冲为空；首次写入前 sent/discarded 可能不存在，按 0 处理。
 vector_buffers_empty() {
   awk '
-    /^(vector_)?buffer_(max_byte_size|size_events|size_bytes|received_events_total)\{/ && /buffer_type="disk"/ {
+    /^vector_buffer_max_byte_size\{/ && /buffer_type="disk"/ {
+      id=$0; sub(/^.*component_id="/, "", id); sub(/".*$/, "", id)
+      if (id ~ /^clickhouse_(scalar|media|histogram|log)$/ && $2+0 > 0) maxed[id]=1
+    }
+    /^vector_component_(received|sent|discarded)_events_total\{/ {
       id=$0; sub(/^.*component_id="/, "", id); sub(/".*$/, "", id)
       if (id !~ /^clickhouse_(scalar|media|histogram|log)$/) next
-      metric=$1; sub(/\{.*$/, "", metric); sub(/^vector_/, "", metric)
-      if ($2 !~ /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/) invalid=1
-      key=id SUBSEP metric
-      if (key in values) invalid=1
-      values[key]=$2
+      metric=$1; sub(/\{.*$/, "", metric)
+      sub(/^vector_component_/, "", metric); sub(/_events_total$/, "", metric)
+      if ($2 !~ /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/) { invalid=1; next }
+      if ((id SUBSEP metric) in values) invalid=1
+      values[id SUBSEP metric]=$2
     }
     END {
       n = split("clickhouse_scalar clickhouse_media clickhouse_histogram clickhouse_log", ids, " ")
       for (i = 1; i <= n; i++) {
         id=ids[i]
-        if (values[id SUBSEP "buffer_max_byte_size"] <= 0) invalid=1
-        if (values[id SUBSEP "buffer_received_events_total"] > 0 &&
-            (!(id SUBSEP "buffer_size_events" in values) || !(id SUBSEP "buffer_size_bytes" in values))) invalid=1
-        if (values[id SUBSEP "buffer_size_events"] != 0 || values[id SUBSEP "buffer_size_bytes"] != 0) invalid=1
+        if (!(id in maxed)) invalid=1
+        buffered = values[id SUBSEP "received"] + 0 - (values[id SUBSEP "sent"] + 0) - (values[id SUBSEP "discarded"] + 0)
+        if (buffered != 0) invalid=1
       }
       exit invalid ? 1 : 0
     }'
+}
+
+# 打印各 sink 的收发计数，用于排查排空失败
+vector_buffer_report() {
+  local run_dir="$1" services service metrics
+  services=$(vector_services "$run_dir") || return 1
+  for service in $services; do
+    metrics=$(vector_http_get "$run_dir" "$service" 9090 /metrics) || { log_warn "${service}: 无法读取指标"; continue; }
+    printf '%s\n' "$metrics" | awk -v svc="$service" '
+      /^vector_component_(received|sent|discarded)_events_total\{/ {
+        id=$0; sub(/^.*component_id="/, "", id); sub(/".*$/, "", id)
+        if (id !~ /^clickhouse_(scalar|media|histogram|log)$/) next
+        metric=$1; sub(/\{.*$/, "", metric)
+        sub(/^vector_component_/, "", metric); sub(/_events_total$/, "", metric)
+        values[id SUBSEP metric]=$2+0
+      }
+      END {
+        n = split("clickhouse_scalar clickhouse_media clickhouse_histogram clickhouse_log", ids, " ")
+        for (i = 1; i <= n; i++) {
+          id=ids[i]
+          r=values[id SUBSEP "received"]+0; s=values[id SUBSEP "sent"]+0; d=values[id SUBSEP "discarded"]+0
+          printf "  %s %s: received=%d sent=%d discarded=%d backlog=%d\n", svc, id, r, s, d, r-s-d
+        }
+      }'
+  done
 }
 
 # 内部指标每 30s 采样一次；两次零积压之间留出完整采样周期。

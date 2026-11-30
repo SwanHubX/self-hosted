@@ -97,6 +97,7 @@ CH_HOST=""; CH_HTTP_PORT="8123"; CH_TCP_PORT="9000"; CH_DATABASE="app"; CH_USER=
 # S3 连接参数配置
 S3_PUBLIC_ENDPOINT=""; S3_PRIVATE_ENDPOINT=""; S3_ACCESS_KEY=""; S3_SECRET_KEY=""
 S3_REGION=""; S3_PUBLIC_DOMAIN=""; S3_USE_SSL="false"; S3_PORT="9000"
+S3_PUBLIC_BUCKET="swanlab-public"; S3_PRIVATE_BUCKET="swanlab-private"
 # S3 path-style 配置
 S3_PATH_STYLE="true"
 
@@ -127,6 +128,12 @@ if [ "$S3_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
   [ -z "$S3_PUBLIC_ENDPOINT" ] && die "外接 S3 必须提供 endpoint"
   read -r -p "   私有桶 endpoint (回车 = 同公开桶): " S3_PRIVATE_ENDPOINT
   [ -z "$S3_PRIVATE_ENDPOINT" ] && S3_PRIVATE_ENDPOINT="$S3_PUBLIC_ENDPOINT"
+  read -r -p "   公开桶名称 [swanlab-public]: " S3_PUBLIC_BUCKET
+  [ -z "$S3_PUBLIC_BUCKET" ] && S3_PUBLIC_BUCKET="swanlab-public"
+  read -r -p "   私有桶名称 [swanlab-private]: " S3_PRIVATE_BUCKET
+  [ -z "$S3_PRIVATE_BUCKET" ] && S3_PRIVATE_BUCKET="swanlab-private"
+  validate_s3_bucket "$S3_PUBLIC_BUCKET" "公开桶名"
+  validate_s3_bucket "$S3_PRIVATE_BUCKET" "私有桶名"
   read -r -p "   AccessKey: " S3_ACCESS_KEY
   [ -z "$S3_ACCESS_KEY" ] && die "外接 S3 必须提供 AccessKey"
   read -r -p "   SecretKey: " S3_SECRET_KEY
@@ -141,9 +148,9 @@ if [ "$S3_EXTERNAL" -eq 1 ] && [ "$SKIP_INPUT" -eq 0 ]; then
   S3_DEFAULT_PORT=443; [ "$S3_USE_SSL" = "false" ] && S3_DEFAULT_PORT=80
   read -r -p "   端口 [${S3_DEFAULT_PORT}]: " S3_PORT
   [ -z "$S3_PORT" ] && S3_PORT="$S3_DEFAULT_PORT"
-  # 外接默认 vhost 模式，MinIO 兼容存储可配置 path-style=true
-  S3_PATH_STYLE="false"
-  log_warn "外接 S3 需预先创建桶：swanlab-public（公共读）/ swanlab-private（私有）；默认 virtual-hosted style（path-style=false），MinIO 兼容存储请装后改 .env 的 S3_*_PATH_STYLE=true"
+  read -r -p "   使用 path-style 寻址? (y/N，MinIO 兼容存储选 y): " ANS_PS
+  if [[ "${ANS_PS:-}" =~ ^[Yy]$ ]]; then S3_PATH_STYLE="true"; else S3_PATH_STYLE="false"; fi
+  log_warn "外接 S3 需预先创建桶：${S3_PUBLIC_BUCKET}（公共读）/ ${S3_PRIVATE_BUCKET}（私有）"
 fi
 
 # ---- 4. 组装 profile 与凭据 ----
@@ -217,14 +224,14 @@ S3_PUBLIC_REGION=${S3_REGION}
 S3_PUBLIC_PORT=${S3_PORT}
 S3_PUBLIC_USE_SSL=${S3_USE_SSL}
 S3_PUBLIC_PATH_STYLE=${S3_PATH_STYLE}
-S3_PUBLIC_BUCKET=swanlab-public
+S3_PUBLIC_BUCKET=${S3_PUBLIC_BUCKET}
 S3_PUBLIC_DOMAIN=${S3_PUBLIC_DOMAIN}
 S3_PRIVATE_ENDPOINT=${S3_PRIVATE_ENDPOINT}
 S3_PRIVATE_REGION=${S3_REGION}
 S3_PRIVATE_PORT=${S3_PORT}
 S3_PRIVATE_USE_SSL=${S3_USE_SSL}
 S3_PRIVATE_PATH_STYLE=${S3_PATH_STYLE}
-S3_PRIVATE_BUCKET=swanlab-private
+S3_PRIVATE_BUCKET=${S3_PRIVATE_BUCKET}
 S3_ACCESS_KEY=${S3_ACCESS_KEY}
 S3_SECRET_KEY=${S3_SECRET_KEY}
 EOF
