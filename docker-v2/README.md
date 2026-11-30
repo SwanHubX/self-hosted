@@ -139,9 +139,27 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 ```bash
 ./configure.sh ./swanlab --status   # 查看当前部署形态
 ./configure.sh ./swanlab            # 交互式切换（自动备份 .env 并按需重建受影响容器）
+./configure.sh ./swanlab --vector 2 # 只调整 Vector 实例数
 ```
 
-> 📌 **注意**：`configure.sh` 只调整数据层连接与 Vector 实例数，**不迁移数据**。切往外接前请预先准备外部库表与 S3 存储桶。
+**交互约定：**
+
+- 每项先选 `1=本机容器` / `2=外部实例`，直接回车保持当前形态，可只切换其中几项
+- 提示中的 `[值]` 是 `.env` 中的当前值，回车即保持；Vector 实例数直接输入数字（≥ 1）
+- 外接 S3 会依次询问 endpoint、公开/私有桶名、AccessKey/SecretKey、region、公开访问域名、SSL、端口和 path-style（MinIO 兼容存储选 `y`）
+- 切换只改写 `.env` 并重建受影响容器；已切到外部的本机数据容器会被停止并删除（数据目录保留，可回切）
+- `COMPOSE_PROFILES` 由脚本自动维护，无需手工增删
+
+**外接时需要填写的变量：**
+
+| 服务       | 变量                                                                                                                                            |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL | `DATABASE_URL`；`DATABASE_URL_REPLICA`（只读副本，可选）                                                                                        |
+| Redis      | `REDIS_URL`                                                                                                                                     |
+| ClickHouse | `CLICKHOUSE_HOST`、`CLICKHOUSE_HTTP_PORT`、`CLICKHOUSE_TCP_PORT`、`CLICKHOUSE_DATABASE`、`CLICKHOUSE_USER`、密码                                |
+| S3         | `SS_STORAGE_TYPE=remote`；`S3_PUBLIC_*` / `S3_PRIVATE_*`（ENDPOINT、REGION、BUCKET、DOMAIN、ACCESS_KEY、SECRET_KEY、PORT、USE_SSL、PATH_STYLE） |
+
+> 📌 **注意**：`configure.sh` 只调整数据层连接与 Vector 实例数，**不迁移数据**。切往外接前请预先准备外部库表与 S3 存储桶（桶名可自定义，需提前创建）。
 
 ---
 
