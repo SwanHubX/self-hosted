@@ -6,7 +6,7 @@
 #   --check             只读体检：版本对比 / 磁盘 / 配置校验 / 渲染 / 容器状态，不做任何变更
 #   --version X.Y.Z     覆盖目标版本（默认取模板 .env.example 的 SWANLAB_VERSION）
 #   --offline | -o      离线/内网：跳过 docker compose pull，仅校验所需镜像已在本地
-#   --rollback <dir>    从 backups/pre-upgrade-<ts>/ 回滚 compose / .env / config（不改动数据库）
+#   --rollback <dir>    由用户手动回滚到 backups/pre-upgrade-<ts>/ 的 compose / .env / config（不改动数据库）
 #   --yes | -y          跳过交互确认
 #
 # 升级会短暂中断服务，请在维护窗口执行，并提前通知使用中的用户。
@@ -66,7 +66,7 @@ if [ -n "$ROLLBACK_DIR" ]; then
   log_info "暂停 House，检查当前 Vector 缓冲后再回滚..."
   pause_house "$TARGET_DIR" || die "暂停 House 失败，当前配置未修改"
   wait_vector_buffers_drained "$TARGET_DIR" \
-    || die "无法确认缓冲已排空，回滚中止；配置与缓冲数据均已保留，House 保持暂停"
+    || die "无法确认缓冲数据已发送完，回滚中止；配置与缓冲数据均已保留，House 保持暂停"
   stop_vector_services "$TARGET_DIR" || die "停止 Vector 失败，当前配置未修改"
 
   # 回滚前先快照当前状态（防回滚本身出错）
@@ -237,6 +237,25 @@ cp -r "${TARGET_DIR}/config" "$BACKUP_DIR/" \
 } > "$BACKUP_DIR/metadata.txt"
 log_ok "已快照当前部署到 ${BACKUP_DIR}"
 
+# ---------------- 1.5 停机前提前拉取镜像 ----------------
+# 在临时目录按目标版本渲染配置并拉取；网络慢或安全策略拦截时在停机前失败
+PREPULL_DIR=$(mktemp -d)
+# shellcheck disable=SC2064  # 立即展开路径
+trap "rm -rf '${PREPULL_DIR}'" EXIT
+cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${PREPULL_DIR}/"
+cp -r "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
+cp "${TARGET_DIR}/.env" "${PREPULL_DIR}/.env"
+env_set SWANLAB_VERSION "$TARGET_VERSION" "${PREPULL_DIR}/.env"
+env_set VECTOR_REPLICAS "$REPLICAS" "${PREPULL_DIR}/.env"
+render_vector_compose "${PREPULL_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" \
+  || die "拉取镜像的配置渲染失败（服务未停机）"
+log_info "拉取目标版本镜像（${CURRENT_VERSION:-?} → ${TARGET_VERSION}）..."
+pull_images "$PREPULL_DIR" "$OFFLINE" \
+  || die "镜像不可用，升级未开始（服务未停机）：请检查 Registry 连通性或安全策略；请先用 scripts/pull-images.sh --v2 拉取或打包镜像"
+rm -rf "$PREPULL_DIR"
+trap - EXIT
+
 # 先停止当前 Vector，避免更换配置期间继续写入缓冲目录。
 log_info "暂停 House 并停止当前 Vector；数据目录和已停止的容器均保留..."
 pause_house "$TARGET_DIR" || die "暂停 House 失败，升级中止"
@@ -252,7 +271,7 @@ env_set SWANLAB_VERSION "$TARGET_VERSION" "${TARGET_DIR}/.env"
 env_set VECTOR_REPLICAS "$REPLICAS" "${TARGET_DIR}/.env"
 render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \
   "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" \
-  || die "渲染 Vector 服务失败（回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}）"
+  || die "渲染 Vector 服务失败；未自动回滚。如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 
 # 检查并提示模板新增配置项
 MISSING_KEYS=""
@@ -263,12 +282,12 @@ done < "${SCRIPT_DIR}/.env.example"
 [ -n "$MISSING_KEYS" ] && log_warn "模板新增变量（未写入 .env，使用默认值）:${MISSING_KEYS}；可对照 ${SCRIPT_DIR}/.env.example 手动补充"
 
 # ---------------- 3. 校验与拉取镜像 ----------------
-validate_env "${TARGET_DIR}/.env" || die "升级后的 .env 校验失败（回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}）"
+validate_env "${TARGET_DIR}/.env" || die "升级后的 .env 校验失败；未自动回滚。如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 render_check "${TARGET_DIR}"
 
-# 拉取目标版本镜像；离线模式校验本地镜像
-pull_images "${TARGET_DIR}" "${OFFLINE}" \
-  || die "镜像不可用（回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}；离线环境请先 scripts/pull-images.sh --v2 --save 打包，在目标机 docker load 后加 --offline 重试）"
+# 镜像已在停机前拉取，这里只校验目标配置所需镜像齐全
+verify_local_images "${TARGET_DIR}" \
+  || die "镜像不完整；未自动回滚。如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 
 # ---------------- 4. 重建服务 ----------------
 # 先确认已有缓冲数据写入完成，再让 House 发送新事件。
@@ -276,19 +295,19 @@ VECTOR_SERVICES=$(vector_services "$TARGET_DIR") \
   || die "无法解析新配置中的 Vector 服务，House 保持暂停；配置快照与缓冲数据均已保留"
 [ -n "$VECTOR_SERVICES" ] \
   || die "新配置中没有 Vector 服务，House 保持暂停；配置快照与缓冲数据均已保留"
-log_info "先恢复网关与 Vector（${VECTOR_SERVICES}），确认旧缓冲排空..."
+log_info "先恢复网关与 Vector（${VECTOR_SERVICES}），确认旧缓冲数据已发送完..."
 # shellcheck disable=SC2086  # 按空格展开为多个 service
 (cd "$TARGET_DIR" && docker compose up -d --wait --wait-timeout 180 gateway $VECTOR_SERVICES) \
   || die "网关或 Vector 未恢复健康，House 保持暂停；配置快照与缓冲数据均已保留"
 wait_vector_buffers_drained "$TARGET_DIR" \
-  || die "旧缓冲尚未排空完成，House 保持暂停；请恢复下游后重试升级"
+  || die "旧缓冲数据尚未发送完，House 保持暂停；请恢复下游后重试升级"
 
 # 启动服务；数据库迁移由 server-migrate 在 server 副本启动前完成
 log_info "重建服务（docker compose up -d）..."
 (cd "${TARGET_DIR}" && docker compose up -d) \
-  || die "up -d 失败（回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}）"
+  || die "up -d 失败；未自动回滚。如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 wait_services_healthy "${TARGET_DIR}" || {
-  log_err "服务未恢复健康；如需回滚: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+  log_err "服务未恢复健康；未自动回滚。如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
   exit 1
 }
 
@@ -298,4 +317,4 @@ apply_system_log_ttl "${TARGET_DIR}"
 
 # ---------------- 5. 收尾 ----------------
 log_ok "升级完成: ${CURRENT_VERSION:-?} → ${TARGET_VERSION}"
-echo "💡 配置回滚入口: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+echo "💡 如需回滚，请手动执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
