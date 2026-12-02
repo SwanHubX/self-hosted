@@ -188,7 +188,7 @@ while [ ! -d "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done
 avail_kb=$(df -kP "$p" 2>/dev/null | awk 'NR==2{print $4}')
 if [ -n "$avail_kb" ]; then
   avail_gib=$((avail_kb / 1024 / 1024))
-  vector_disk_recommended_gib=$(vector_disk_recommended "$EXPECT_VECTOR")
+  vector_disk_recommended_gib=$(vector_disk_recommended "$EXPECT_VECTOR" "$ENV_FILE")
   if [ "$avail_gib" -ge "$vector_disk_recommended_gib" ]; then
     pass_ "磁盘剩余 ${avail_gib}GiB（满足 ${EXPECT_VECTOR} 个 Vector 实例建议余量 ${vector_disk_recommended_gib}GiB）"
   elif [ "$avail_gib" -ge "$VECTOR_DISK_MIN_FREE_GIB" ]; then

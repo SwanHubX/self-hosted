@@ -8,7 +8,7 @@
 #   --list  只打印将拉取的镜像清单，不执行 pull
 #
 # 镜像清单定义于本脚本与 docker-v2/docker-compose.yaml 中。
-# 应用镜像 tag 与 docker-v2/.env 的 SWANLAB_VERSION 保持一致。
+# 应用镜像 tag 与 docker-v2/.env.example 的 SWANLAB_VERSION 保持一致。
 
 # 旧 docker 版（存量架构）镜像
 images_legacy=(

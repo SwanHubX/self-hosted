@@ -88,7 +88,7 @@ if [ -z "$VECTOR_NEW" ]; then
 fi
 
 if [ -z "$VECTOR_NEW" ]; then
-  echo "  每个 Vector 实例约需 40 GiB 缓冲空间，扩容前请确认磁盘余量"
+  echo "  每个 Vector 实例约需 $(vector_disk_per_instance_gib "$ENV_FILE") GiB 缓冲空间，扩容前请确认磁盘余量"
   read -r -p "Vector 实例数 [${CUR_VECTOR}]（直接回车保持不变）: " ANS_VECTOR
   VECTOR_NEW="${ANS_VECTOR:-$CUR_VECTOR}"
 fi

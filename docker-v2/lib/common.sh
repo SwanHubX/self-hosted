@@ -22,13 +22,27 @@ die()      { log_err "$@"; exit 1; }
 
 # ---------------- 环境检查 ----------------
 
-# 每个 Vector 实例预留 40GiB 缓冲空间，另留 10GiB 运行余量
+# Vector 每个实例有 4 个 ClickHouse sink（默认单 sink 10GiB，共 40GiB），另留 10GiB 运行余量
 VECTOR_DISK_PER_INSTANCE_GIB=40
 VECTOR_DISK_MIN_FREE_GIB=10
+VECTOR_BUFFER_DEFAULT_BYTES=10737418240
+
+# 计算单个 Vector 实例的磁盘缓冲需求（GiB，按 VECTOR_BUFFER_MAX_SIZE × 4 向上取整）
+vector_disk_per_instance_gib() {
+  local envfile="${1:-}" buf=""
+  [ -n "$envfile" ] && buf=$(env_get VECTOR_BUFFER_MAX_SIZE "$envfile")
+  if [[ ! "$buf" =~ ^[1-9][0-9]*$ ]]; then
+    buf="$VECTOR_BUFFER_DEFAULT_BYTES"
+  fi
+  awk -v b="$buf" 'BEGIN { g = int((b * 4 + 1073741823) / 1073741824); print (g < 1 ? 1 : g) }'
+}
 
 # 计算推荐磁盘余量（GiB）
+# 用法: vector_disk_recommended <实例数> [可选 .env 文件]
 vector_disk_recommended() {
-  printf '%s\n' "$(( $1 * VECTOR_DISK_PER_INSTANCE_GIB + VECTOR_DISK_MIN_FREE_GIB ))"
+  local replicas="$1" envfile="${2:-}" per_gib
+  per_gib=$(vector_disk_per_instance_gib "$envfile")
+  printf '%s\n' "$(( replicas * per_gib + VECTOR_DISK_MIN_FREE_GIB ))"
 }
 
 # 检查 Docker 是否安装且运行
@@ -157,10 +171,15 @@ require_project_name_free() {
 
 # ---------------- .env 解析与配置校验 ----------------
 
-# 读取环境变量值，重复键以最后一条为准
+# 读取环境变量值，重复键以最后一条为准（自动去除 Windows CRLF 末尾 \r）
 env_get() {
   [ -f "$2" ] || return 0
-  grep -E "^${1}=" "$2" 2>/dev/null | tail -1 | cut -d= -f2-
+  ENV_KEY="$1" awk '
+    BEGIN { k = ENVIRON["ENV_KEY"] "="; n = length(k) }
+    { sub(/\r$/, "") }
+    substr($0, 1, n) == k { v = substr($0, n + 1) }
+    END { print v }
+  ' "$2" 2>/dev/null
 }
 
 # 环境变量校验：检查配置项完整性与数据源模式一致性
@@ -280,13 +299,54 @@ validate_env() {
   log_ok "配置校验通过（本机服务: ${profiles:-无}，对象存储: ${sst}）"
 }
 
-# 更新或追加环境变量，写入时保留原文件权限
+# 更新或追加环境变量：就地替换（保留原位置），同键重复行只保留一条
 env_set() {
   local key="$1" value="$2" file="$3" tmp
   [ -f "$file" ] || die ".env 不存在: ${file}"
   tmp=$(mktemp "${file}.tmp.XXXXXX") || die "mktemp 失败"
-  grep -vE "^${key}=" "$file" > "$tmp" 2>/dev/null || true
-  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  if ! ENV_KEY="$key" ENV_VALUE="$value" awk '
+    BEGIN { pre = ENVIRON["ENV_KEY"] "="; v = ENVIRON["ENV_VALUE"]; n = length(pre) }
+    { sub(/\r$/, "") }
+    substr($0, 1, n) == pre { if (!done) { print pre v; done = 1 }; next }
+    { print }
+    END { if (!done) print pre v }
+  ' "$file" > "$tmp"; then
+    rm -f "$tmp"
+    die "写入 ${file} 失败"
+  fi
+  cat "$tmp" > "$file" || { rm -f "$tmp"; die "写入 ${file} 失败"; }
+  rm -f "$tmp"
+}
+
+# 值不变时跳过写入（避免重复追加、保住原文件结构）
+# 用法: env_apply <KEY> <值> <.env 文件>
+env_apply() {
+  local key="$1" value="$2" file="$3"
+  [ "$(env_get "$key" "$file")" = "$value" ] && return 0
+  env_set "$key" "$value" "$file"
+}
+
+# 以模板补齐目标 .env 中缺失的键（不覆盖已有键，含空值；同时规整 CRLF）
+# 用法: env_fill_missing <模板文件> <.env 文件>
+env_fill_missing() {
+  local base="$1" file="$2" tmp
+  [ -f "$base" ] || return 0
+  [ -f "$file" ] || return 0
+  tmp=$(mktemp "${file}.tmp.XXXXXX") || die "mktemp 失败"
+  if ! awk '
+    { sub(/\r$/, "") }
+    FILENAME == ARGV[1] {
+      if ($0 ~ /^[^#=]+=/) { k = $0; sub(/=.*/, "", k); have[k] = 1 }
+      print
+      next
+    }
+    /^[[:space:]]*$/ { next }
+    /^#/ { next }
+    /^[^=]+=/ { k = $0; sub(/=.*/, "", k); if (!(k in have)) print }
+  ' "$file" "$base" > "$tmp"; then
+    rm -f "$tmp"
+    die "读取模板 ${base} 失败"
+  fi
   cat "$tmp" > "$file" || { rm -f "$tmp"; die "写入 ${file} 失败"; }
   rm -f "$tmp"
 }
@@ -301,9 +361,9 @@ profile_remove() {  # <profiles> <name>
 }
 
 # 检查磁盘剩余空间
-# check_disk_space <路径> <最小GiB> <模式: strict|confirm|warn>
+# check_disk_space <路径> <最小GiB> <模式: strict|confirm|warn> [每实例缓冲GiB]
 check_disk_space() {
-  local path="$1" min_gib="$2" mode="${3:-warn}" p avail_kb avail_gib
+  local path="$1" min_gib="$2" mode="${3:-warn}" per_gib="${4:-$VECTOR_DISK_PER_INSTANCE_GIB}" p avail_kb avail_gib
   p="$path"
   while [ ! -d "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done
   # -P：POSIX 单行输出
@@ -317,7 +377,7 @@ check_disk_space() {
     log_ok "磁盘剩余空间: ${avail_gib}GiB（建议 ≥ ${min_gib}GiB）"
     return 0
   fi
-  local reason="每个 Vector 实例约需 40GiB 缓冲空间，另需预留运行与数据增长空间"
+  local reason="每个 Vector 实例约需 ${per_gib}GiB 缓冲空间，另需预留运行与数据增长空间"
   case "$mode" in
     strict)
       die "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}），请更换数据路径或清理磁盘后重试"

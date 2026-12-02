@@ -61,6 +61,7 @@ cd self-hosted/docker-v2
 | `-d <path>`       | `./data`    | Data directory (relative to the run directory, or absolute)                                                    |
 | `-p <port>`       | `8000`      | Gateway port                                                                                                   |
 | `-s`              | off         | Skip prompts and deploy all data services locally                                                              |
+| `-e, --env-file <file>` | auto        | Use a custom `.env` file; defaults to `docker-v2/.env` if present, otherwise `.env.example`                    |
 | `-o, --offline`   | off         | Intranet mode: skip `pull` and verify that all required images are available locally                           |
 
 ### 2.2 Verify and Access
@@ -83,6 +84,21 @@ swanlab/
 ├── backups/                      # Backups for upgrades, migrations and configuration changes
 └── data/                         # postgres / redis / clickhouse / minio / vector-1..vector-N
 ```
+
+### 2.3 Customize Config Before Installing
+
+To change defaults (port, data path, replica counts, Vector buffer size, external databases, etc.) before installing, copy `.env.example` to `.env`, edit it, and run `install.sh`:
+
+```bash
+cp .env.example .env      # next to install.sh
+vi .env                   # e.g. lower Vector buffer: VECTOR_BUFFER_MAX_SIZE=2147483648
+./install.sh              # reads .env automatically (non-interactive) and moves it into the run directory
+```
+
+- Without `.env`, `install.sh` uses defaults from `.env.example` and runs interactively. With `docker-v2/.env` (or `-e <file>`), it installs directly using that file.
+- Once installed, `docker-v2/.env` is moved into the run directory (default `./swanlab/.env`) so only one `.env` remains. Edit that file for any later changes (external files passed via `-e` are not deleted).
+- You only need to change the values you care about — missing keys are filled from `.env.example`, and `-d` / `-p` flags take precedence over `.env`.
+- Empty local passwords are generated automatically, `DOCKER_SOCKET_PATH` is auto-detected when empty, and local data containers are disabled automatically when external connection settings are provided.
 
 ---
 
@@ -110,7 +126,7 @@ cd self-hosted/docker-v2
 
 ### 4.1 Common Environment Variables
 
-These variables are defined in `.env` in the run directory. Changes take effect after running `docker compose up -d`.
+These variables live in `.env` inside the run directory and take effect after `docker compose up -d`. They can also be set before installing (see [2.3 Customize Config Before Installing](#23-customize-config-before-installing)).
 Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see [5. Daily Operations and Scaling](#5-daily-operations-and-scaling).
 
 | Variable               | Default       | Description                                                                                             |

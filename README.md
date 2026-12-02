@@ -79,7 +79,7 @@ cd self-hosted/scripts
 ./pull-images.sh              # 旧版 docker（fluent-bit 架构）镜像
 ```
 
-- 镜像 tag 与 `docker-v2/.env` 的 `SWANLAB_VERSION` 对应；升级前先 `git pull` 更新脚本中的镜像清单
+- 镜像 tag 与 `docker-v2/.env.example` 的 `SWANLAB_VERSION` 对应；升级前先 `git pull` 更新脚本中的镜像清单
 - `docker-v2/upgrade.sh` 与旧版 `docker/upgrade.sh` 会在重启前先拉取镜像；拉取失败时，docker-v2 回退校验本地镜像，齐全才继续，旧版直接中止。两种情况下现有服务都保持运行
 - 离线机器加载：`docker load -i swanlab_images.tar`
 

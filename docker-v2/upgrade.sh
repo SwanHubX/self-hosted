@@ -150,7 +150,10 @@ case "$DATA_PATH_V" in
   /*) CHECK_PATH="$DATA_PATH_V" ;;
   *)  CHECK_PATH="${TARGET_DIR}/${DATA_PATH_V}" ;;
 esac
-check_disk_space "$CHECK_PATH" "$(vector_disk_recommended "$REPLICAS")" warn
+check_disk_space "$CHECK_PATH" \
+  "$(vector_disk_recommended "$REPLICAS" "${TARGET_DIR}/.env")" \
+  warn \
+  "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
 
 # 配置校验
 validate_env "${TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"

@@ -61,6 +61,7 @@ cd self-hosted/docker-v2
 | `-d <路径>`     | `./data`    | 数据持久化目录（相对运行目录或绝对路径）                                                 |
 | `-p <端口>`     | `8000`      | 网关暴露端口                                                                             |
 | `-s`            | 关闭        | 跳过交互，数据服务全部本机部署                                                           |
+| `-e, --env-file <文件>` | 自动识别 | 指定配置用的 `.env` 文件；不指定时有 `docker-v2/.env` 就用它，否则用 `.env.example` |
 | `-o, --offline` | 关闭        | 离线模式：跳过 `pull`，仅校验本地镜像                                                    |
 
 ### 2.2 验证与访问
@@ -83,6 +84,21 @@ swanlab/
 ├── backups/                      # 升级、迁移与配置变更备份
 └── data/                         # postgres / redis / clickhouse / minio / vector-1..vector-N
 ```
+
+### 2.3 安装前修改默认配置
+
+如果想在安装前调整端口、数据目录、副本数、Vector 缓冲上限或外接数据库等配置，可以先复制模板为 `.env`，改完再执行 `install.sh`：
+
+```bash
+cp .env.example .env      # 与 install.sh 同目录
+vi .env                   # 按需修改，例如调低 Vector 缓冲：VECTOR_BUFFER_MAX_SIZE=2147483648
+./install.sh              # 自动读取 .env（跳过交互），完成后将其移入运行目录
+```
+
+- 没有 `.env` 时，按 `.env.example` 默认值交互安装；有 `docker-v2/.env`（或用 `-e <文件>` 指定）时，直接按文件配置安装。
+- 安装完成后，`docker-v2/.env` 会被移动到运行目录（默认 `./swanlab/.env`），只保留这一份；之后改配置直接改运行目录的 `.env` 即可（用 `-e` 指定的其他路径文件不会被删除）。
+- 只需修改关心的项，缺少的配置会自动从 `.env.example` 补齐；命令行传入的 `-d` / `-p` 优先于 `.env`。
+- 留空的本机密码会自动生成，`DOCKER_SOCKET_PATH` 留空时自动探测；填了外接数据库或 S3 连接后，会自动关闭对应的本机容器。
 
 ---
 
@@ -110,7 +126,7 @@ cd self-hosted/docker-v2
 
 ### 4.1 常用环境变量
 
-一般位于运行目录下的 `.env` 文件中，修改后执行 `docker compose up -d` 生效。
+配置位于运行目录的 `.env` 中，修改后执行 `docker compose up -d` 生效；也可以在安装前先改好再安装（见 [2.3 安装前修改默认配置](#23-安装前修改默认配置)）。
 例外：`VECTOR_REPLICAS` 需要先渲染 Vector 服务文件，请按 [5. 日常运维与扩缩容](#5-日常运维与扩缩容) 操作。
 
 | 变量名               | 默认值   | 说明                                                                    |

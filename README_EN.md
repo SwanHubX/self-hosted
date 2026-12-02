@@ -79,7 +79,7 @@ cd self-hosted/scripts
 ./pull-images.sh              # legacy docker (fluent-bit) images
 ```
 
-- Image tags match `SWANLAB_VERSION` in `docker-v2/.env`; run `git pull` first so the script's image list matches the target release
+- Image tags match `SWANLAB_VERSION` in `docker-v2/.env.example`; run `git pull` first so the script's image list matches the target release
 - Both `docker-v2/upgrade.sh` and the legacy `docker/upgrade.sh` pull images before restarting. If a pull fails, docker-v2 falls back to locally available images and proceeds only when all required images are present; the legacy script aborts. In both cases, running services are left untouched.
 - Load the bundle on the target host: `docker load -i swanlab_images.tar`
 
