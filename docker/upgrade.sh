@@ -360,6 +360,28 @@ detect_and_run_docker_compose() {
     if [ "$action" = "pull" ]; then
         echo "📦 Pulling images with: ${compose_cmd[*]} -f \"$COMPOSE_FILE\" pull"
         "${compose_cmd[@]}" -f "$COMPOSE_FILE" pull
+    elif [ "$action" = "verify-local" ]; then
+        local images img missing="" count
+        images=$("${compose_cmd[@]}" -f "$COMPOSE_FILE" config --images 2>/dev/null)
+        if [ -z "$images" ]; then
+            images=$("${compose_cmd[@]}" -f "$COMPOSE_FILE" config 2>/dev/null \
+                | awk '/^[[:space:]]+image: /{print $2}' | tr -d '"')
+        fi
+        images=$(printf '%s\n' "$images" | awk 'NF' | sort -u)
+        if [ -z "$images" ]; then
+            echo "❌ Failed to resolve required images from compose file." >&2
+            return 1
+        fi
+        for img in $images; do
+            docker image inspect "$img" >/dev/null 2>&1 || missing="${missing} ${img}"
+        done
+        if [ -n "$missing" ]; then
+            echo "❌ Missing local images:${missing}" >&2
+            return 1
+        fi
+        count=$(printf '%s\n' "$images" | wc -l | tr -d ' ')
+        echo "✅ All required images are available locally (${count})."
+        return 0
     else
         echo "🚀 Starting Docker services with: ${compose_cmd[*]} -f \"$COMPOSE_FILE\" up -d"
         "${compose_cmd[@]}" -f "$COMPOSE_FILE" up -d
@@ -370,8 +392,8 @@ detect_and_run_docker_compose() {
 if [[ "$confirm" == [yY] || "$confirm" == [yY][eE][sS] ]]; then
     echo "begin update"
 
-    # 0. 停机前提前拉取镜像：在临时副本上套用 registry/版本变更后再拉取；真实 compose 与运行中的服务均不受影响
-    echo "📦 Pulling target images before stopping services (from a temporary copy of the compose file; running services are not affected)..."
+    # 0. 停机前提前拉取镜像：在临时副本上套用 registry/版本变更后再拉取；失败时回退校验本地镜像，原配置与运行中服务均不受影响
+    echo "📦 Pulling target images before stopping services (running services are not affected)..."
     PREPULL_COMPOSE=$(mktemp "${COMPOSE_FILE}.prepull.XXXXXX") \
       || { echo "❌ Failed to create temporary compose file" >&2; exit 1; }
     cp "$COMPOSE_FILE" "$PREPULL_COMPOSE" \
@@ -383,9 +405,12 @@ if [[ "$confirm" == [yY] || "$confirm" == [yY][eE][sS] ]]; then
     migrate_registry
     apply_target_versions
     if ! detect_and_run_docker_compose pull; then
-      COMPOSE_FILE="$ORIGINAL_COMPOSE"
-      echo "❌ Failed to pull images; services were not restarted." >&2
-      exit 1
+      echo "⚠️  Image pull failed (offline/intranet or registry unreachable); checking local images..." >&2
+      if ! detect_and_run_docker_compose verify-local; then
+        COMPOSE_FILE="$ORIGINAL_COMPOSE"
+        echo "❌ Required images are not available; upgrade aborted and running services were not affected." >&2
+        exit 1
+      fi
     fi
     COMPOSE_FILE="$ORIGINAL_COMPOSE"
     trap - EXIT
