@@ -1,8 +1,6 @@
 #!/bin/bash
-# common.sh — docker-v2 脚本共用函数库
-# 由 install.sh / upgrade.sh / migrate.sh / configure.sh / check.sh source，不单独执行
-# 兼容 macOS / Linux / Windows（Git Bash、WSL），不使用 Bash 4 特性
-# 颜色变量与磁盘阈值常量由 source 本文件的脚本使用
+# common.sh — docker-v2 脚本共用函数库（由各部署脚本 source 引入，不单独执行）
+# 兼容 macOS / Linux / Windows（Git Bash、WSL）
 # shellcheck disable=SC2034
 
 # ---------------- 输出 ----------------
@@ -24,11 +22,11 @@ die()      { log_err "$@"; exit 1; }
 
 # ---------------- 环境检查 ----------------
 
-# 每个实例 4×10GiB 缓冲，另留 10GiB 运行余量（实例数见 VECTOR_REPLICAS）
+# 每个 Vector 实例预留 40GiB 缓冲空间，另留 10GiB 运行余量
 VECTOR_DISK_PER_INSTANCE_GIB=40
 VECTOR_DISK_MIN_FREE_GIB=10
 
-# 推荐磁盘余量（GiB）= 实例数 × 40 + 10
+# 计算推荐磁盘余量（GiB）
 vector_disk_recommended() {
   printf '%s\n' "$(( $1 * VECTOR_DISK_PER_INSTANCE_GIB + VECTOR_DISK_MIN_FREE_GIB ))"
 }
@@ -36,13 +34,13 @@ vector_disk_recommended() {
 # 检查 Docker 是否安装且运行
 require_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    die "Docker 未安装，请先安装 Docker"
+    die "未检测到 Docker，请先安装 Docker"
   fi
   if docker info >/dev/null 2>&1; then
-    log_ok "Docker daemon 运行中"
+    log_ok "Docker 服务运行中"
     return 0
   fi
-  log_warn "Docker daemon 未运行"
+  log_warn "Docker 服务未运行"
   if [ "$(uname -s)" = "Linux" ]; then
     read -r -p "😁 是否现在启动 Docker? (y/n): " START_DOCKER
     if [[ "$START_DOCKER" =~ ^[Yy]$ ]]; then
@@ -58,14 +56,14 @@ require_docker() {
         die "Docker 启动失败"
       fi
     else
-      die "Docker 未运行，操作取消"
+      die "Docker 未运行，操作已取消"
     fi
   else
-    die "请手动启动 Docker Desktop 后重试"
+    die "请先启动 Docker Desktop 后重试"
   fi
 }
 
-# 检查 docker compose 版本（>= 2.24）
+# 检查 docker compose 版本（要求 >= 2.24）
 compose_version_ok() {
   local ver major minor
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
@@ -81,12 +79,12 @@ require_compose_v224() {
   local ver
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
   if ! compose_version_ok; then
-    die "需要 docker compose >= v2.24（当前 ${ver:-不可用}）"
+    die "需要 docker compose >= v2.24（当前: ${ver:-不可用}）"
   fi
-  log_ok "docker compose 版本满足要求（${ver} >= 2.24）"
+  log_ok "docker compose 版本满足要求（${ver}）"
 }
 
-# 探测 docker socket 路径
+# 自动探测 Docker socket 路径
 resolve_docker_socket_path() {
   local docker_host="${DOCKER_HOST:-}"
   local rootless_socket
@@ -105,9 +103,9 @@ resolve_docker_socket_path() {
   fi
 
   if [ ! -S "$DOCKER_SOCKET_PATH" ]; then
-    log_warn "未在 ${DOCKER_SOCKET_PATH} 找到 docker socket，gateway 可能无法访问 Docker 事件"
+    log_warn "未找到 Docker socket（${DOCKER_SOCKET_PATH}），网关可能无法发现服务容器"
   else
-    log_ok "使用 Docker socket: ${DOCKER_SOCKET_PATH}"
+    log_ok "Docker socket: ${DOCKER_SOCKET_PATH}"
   fi
 }
 
@@ -146,12 +144,12 @@ foreign_project_container() {
   return 1
 }
 
-# 检查项目名占用情况，避免端口冲突与容器管理冲突
+# 检查是否已有同名项目在其他目录运行，避免端口和容器冲突
 require_project_name_free() {
   if foreign_project_container "$1"; then
-    log_err "检测到 compose 项目 swanlab 已部署于其他目录：容器 ${FOREIGN_CONTAINER}（working_dir ${FOREIGN_WD}）"
-    log_err "项目名固定为 swanlab，并存安装会造成端口冲突与容器管理冲突。"
-    log_err "存量部署请使用 migrate.sh 迁移（./migrate.sh <旧目录>）；或在旧目录执行 docker compose down 后重试。"
+    log_err "检测到已有部署正在使用项目名 swanlab：容器 ${FOREIGN_CONTAINER}（目录: ${FOREIGN_WD}）"
+    log_err "同一台机器不能并行运行两套 swanlab 部署，否则会导致端口和容器冲突。"
+    log_err "如需从旧版迁移请使用 ./migrate.sh <旧目录>；或先在旧目录执行 docker compose down 后重试。"
     exit 1
   fi
   return 0
@@ -194,10 +192,10 @@ validate_env() {
 
   local errors=0 v
 
-  # 检查版本号是否配置
-  [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "SWANLAB_VERSION 不能为空（镜像 tag 依赖此值；对照 .env.example 补写）"; errors=$((errors + 1)); }
+  # 检查版本号
+  [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "SWANLAB_VERSION 不能为空，请参考 .env.example 填写"; errors=$((errors + 1)); }
 
-  # Vector 实例数：>=1 的整数（缺省 1，兼容旧 .env）
+  # Vector 实例数（默认为 1）
   v=$(env_get VECTOR_REPLICAS "$envfile")
   if [ -n "$v" ]; then
     case "$v" in
@@ -208,41 +206,41 @@ validate_env() {
 
   v=$(env_get DATABASE_URL "$envfile")
   if profile_enabled "$profiles" postgres; then
-    [ -n "$v" ] && log_warn "postgres 为本机部署，但 DATABASE_URL 已填写（将连外部实例，本机容器空转）"
-    [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "本机 postgres 需要 POSTGRES_PASSWORD"; errors=$((errors + 1)); }
+    [ -n "$v" ] && log_warn "PostgreSQL 为本机部署，但同时填写了 DATABASE_URL（将连接外部实例，本机容器不会被使用）"
+    [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "本机 PostgreSQL 需要设置 POSTGRES_PASSWORD"; errors=$((errors + 1)); }
   else
-    [ -z "$v" ] && { log_err "外接 postgres：DATABASE_URL 不能为空（或把 postgres 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
+    [ -z "$v" ] && { log_err "外接 PostgreSQL 时 DATABASE_URL 不能为空（或将 postgres 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
   fi
 
   v=$(env_get REDIS_URL "$envfile")
   if profile_enabled "$profiles" redis; then
-    [ -n "$v" ] && log_warn "redis 为本机部署，但 REDIS_URL 已填写（将连外部实例，本机容器空转）"
+    [ -n "$v" ] && log_warn "Redis 为本机部署，但同时填写了 REDIS_URL（将连接外部实例，本机容器不会被使用）"
   else
-    [ -z "$v" ] && { log_err "外接 redis：REDIS_URL 不能为空（或把 redis 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
+    [ -z "$v" ] && { log_err "外接 Redis 时 REDIS_URL 不能为空（或将 redis 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
   fi
 
   v=$(env_get CLICKHOUSE_HOST "$envfile")
   if profile_enabled "$profiles" clickhouse; then
-    [ -n "$v" ] && log_warn "clickhouse 为本机部署，但 CLICKHOUSE_HOST 已填写（house/vector 将连外部实例）"
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "本机 clickhouse 需要 CLICKHOUSE_PASSWORD"; errors=$((errors + 1)); }
+    [ -n "$v" ] && log_warn "ClickHouse 为本机部署，但同时填写了 CLICKHOUSE_HOST（将连接外部实例，本机容器不会被使用）"
+    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "本机 ClickHouse 需要设置 CLICKHOUSE_PASSWORD"; errors=$((errors + 1)); }
   else
     if [ -z "$v" ]; then
-      log_err "外接 clickhouse：CLICKHOUSE_HOST 不能为空（或把 clickhouse 加回 COMPOSE_PROFILES）"
+      log_err "外接 ClickHouse 时 CLICKHOUSE_HOST 不能为空（或将 clickhouse 加回 COMPOSE_PROFILES）"
       errors=$((errors + 1))
     fi
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "外接 clickhouse：CLICKHOUSE_PASSWORD 不能为空"; errors=$((errors + 1)); }
-    [ -z "$(env_get CLICKHOUSE_USER "$envfile")" ] && { log_err "外接 clickhouse：CLICKHOUSE_USER 不能为空"; errors=$((errors + 1)); }
+    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_PASSWORD 不能为空"; errors=$((errors + 1)); }
+    [ -z "$(env_get CLICKHOUSE_USER "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_USER 不能为空"; errors=$((errors + 1)); }
   fi
 
   local sst missing
   sst=$(env_get SS_STORAGE_TYPE "$envfile")
   case "$sst" in
     local)
-      profile_enabled "$profiles" minio || { log_err "SS_STORAGE_TYPE=local 需要 minio 在 COMPOSE_PROFILES 中"; errors=$((errors + 1)); }
-      [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "本机 minio 需要 MINIO_ROOT_PASSWORD"; errors=$((errors + 1)); }
+      profile_enabled "$profiles" minio || { log_err "SS_STORAGE_TYPE=local 需要 COMPOSE_PROFILES 包含 minio"; errors=$((errors + 1)); }
+      [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "本机 MinIO 需要设置 MINIO_ROOT_PASSWORD"; errors=$((errors + 1)); }
       ;;
     remote)
-      profile_enabled "$profiles" minio && { log_err "SS_STORAGE_TYPE=remote 时不应保留 minio profile（请从 COMPOSE_PROFILES 移除）"; errors=$((errors + 1)); }
+      profile_enabled "$profiles" minio && { log_err "SS_STORAGE_TYPE=remote 时请从 COMPOSE_PROFILES 移除 minio"; errors=$((errors + 1)); }
       # 校验外接 S3 必需参数
       missing=""
       [ -z "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] && missing="${missing} S3_PUBLIC_ENDPOINT"
@@ -252,18 +250,17 @@ validate_env() {
       [ -z "$(env_get S3_PUBLIC_DOMAIN "$envfile")" ] && missing="${missing} S3_PUBLIC_DOMAIN"
       [ -z "$(env_get S3_ACCESS_KEY "$envfile")" ] && missing="${missing} S3_ACCESS_KEY"
       [ -z "$(env_get S3_SECRET_KEY "$envfile")" ] && missing="${missing} S3_SECRET_KEY"
-      [ -n "$missing" ] && { log_err "SS_STORAGE_TYPE=remote 缺少必要变量:${missing}（桶需预先创建）"; errors=$((errors + 1)); }
+      [ -n "$missing" ] && { log_err "外接对象存储缺少必要配置:${missing}（存储桶需提前创建）"; errors=$((errors + 1)); }
       local b
       for b in "$(env_get S3_PUBLIC_BUCKET "$envfile")" "$(env_get S3_PRIVATE_BUCKET "$envfile")"; do
         is_valid_s3_bucket "$b" || { log_err "S3 桶名不合法: ${b:-<空>}"; errors=$((errors + 1)); }
       done
-      # 校验外接 S3 端口配置
+      # 提示可能的默认配置残留
       if [ "$(env_get S3_PUBLIC_PORT "$envfile")" = "9000" ] && [ "$(env_get S3_PUBLIC_USE_SSL "$envfile")" = "false" ]; then
-        log_warn "外接 S3 端口 9000 且未启用 SSL，请确认与外部存储实际配置一致"
+        log_warn "外接 S3 端口为 9000 且未启用 SSL，请确认与外部存储配置一致"
       fi
-      # 校验外接 S3 寻址模式配置
       if [ "$(env_get S3_PUBLIC_PATH_STYLE "$envfile")" = "true" ] && [ "$(env_get S3_PRIVATE_PATH_STYLE "$envfile")" = "true" ]; then
-        log_warn "外接 S3 配置为 path-style 模式，请确认与外部存储实际配置一致"
+        log_warn "外接 S3 已启用 path-style 模式，请确认与外部存储配置一致"
       fi
       ;;
     *)
@@ -273,7 +270,7 @@ validate_env() {
   esac
 
   [ "$errors" -eq 0 ] || return 1
-  log_ok "配置校验通过（COMPOSE_PROFILES=${profiles:-<空>} / SS_STORAGE_TYPE=${sst}）"
+  log_ok "配置校验通过（本机服务: ${profiles:-无}，对象存储: ${sst}）"
 }
 
 # 更新或追加环境变量，写入时保留原文件权限
@@ -310,25 +307,25 @@ check_disk_space() {
   fi
   avail_gib=$((avail_kb / 1024 / 1024))
   if [ "$avail_gib" -ge "$min_gib" ]; then
-    log_ok "磁盘剩余空间: ${avail_gib}GiB（要求 ≥ ${min_gib}GiB）"
+    log_ok "磁盘剩余空间: ${avail_gib}GiB（建议 ≥ ${min_gib}GiB）"
     return 0
   fi
-  local reason="Vector 缓冲每个实例 40GiB（实例数见 VECTOR_REPLICAS），另需预留运行空间和数据服务增长空间"
+  local reason="每个 Vector 实例约需 40GiB 缓冲空间，另需预留运行与数据增长空间"
   case "$mode" in
     strict)
-      die "磁盘剩余空间 ${avail_gib}GiB < ${min_gib}GiB：${reason}——请更换数据路径或清理磁盘后重试"
+      die "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}），请更换数据路径或清理磁盘后重试"
       ;;
     confirm)
-      log_warn "磁盘剩余空间 ${avail_gib}GiB < ${min_gib}GiB（${reason}）"
+      log_warn "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）"
       if [ -t 0 ]; then
         read -r -p "   仍要继续? (y/N): " ANS_DISK
-        [[ "$ANS_DISK" =~ ^[Yy]$ ]] || die "已取消（可指定其他数据路径后重试）"
+        [[ "$ANS_DISK" =~ ^[Yy]$ ]] || die "已取消，可指定其他数据路径后重试"
       else
         log_warn "非交互环境，继续执行"
       fi
       ;;
     warn)
-      log_warn "磁盘剩余空间 ${avail_gib}GiB < ${min_gib}GiB（${reason}）"
+      log_warn "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）"
       ;;
   esac
 }
@@ -361,50 +358,49 @@ vector_replicas() {
   printf '%s\n' "$n"
 }
 
-# 按实例数渲染 Vector 服务到 <out_file>（含 house 的 depends_on）
-# 用法: render_vector_compose <out_file> <tpl_file> <实例数>
+# 根据实例数生成 Vector 编排文件
+# 用法: render_vector_compose <输出文件> <模板文件> <实例数>
 render_vector_compose() {
   local out="$1" tpl="$2" n="${3:-}" i tmp
-  [ -f "$tpl" ] || die "缺少 Vector compose 模板: ${tpl}"
-  grep -q '^@@VECTOR_SERVICES@@$' "$tpl" || die "Vector compose 模板缺少 @@VECTOR_SERVICES@@ 占位符: ${tpl}"
+  [ -f "$tpl" ] || die "缺少 Vector 模板文件: ${tpl}"
+  grep -q '^@@VECTOR_SERVICES@@$' "$tpl" || die "Vector 模板格式无效: ${tpl}"
   case "$n" in ''|*[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" ;; esac
   [ "$n" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${n}）"
-  tmp=$(mktemp "${out}.XXXXXX") || die "mktemp 失败"
+  tmp=$(mktemp "${out}.XXXXXX") || die "创建临时文件失败"
   {
-    printf '# 由 install.sh / upgrade.sh / configure.sh 按 .env 的 VECTOR_REPLICAS 生成，请勿直接修改\n'
-    # 模板头部（到占位符为止）
+    printf '# 自动生成文件（根据 .env 中的 VECTOR_REPLICAS 生成），请勿手动修改\n'
     awk '/^@@VECTOR_SERVICES@@$/ { exit } { print }' "$tpl"
     for ((i = 1; i <= n; i++)); do
       printf '\n  vector-%s:\n    <<: *vector\n    volumes:\n' "$i"
       printf '      - ./config/vector/vector.yaml:/etc/vector/vector.yaml:ro\n'
       printf '      - ./config/vector/render.sh:/etc/vector/render.sh:ro\n'
-      # shellcheck disable=SC2016  # 单引号内是交给 compose 的插值字面量
+      # shellcheck disable=SC2016
       printf '      - ${DATA_PATH:-./data}/vector-%s:/var/lib/vector\n' "$i"
     done
-    # House 等全部实例健康后再接流量
+    # 等待全部 Vector 实例就绪后再启动 House
     printf '\n  swanlab-house:\n    depends_on:\n'
     for ((i = 1; i <= n; i++)); do
       printf '      vector-%s:\n        condition: service_healthy\n' "$i"
     done
   } > "$tmp" || { rm -f "$tmp"; die "写入 ${out} 失败"; }
-  mv "$tmp" "$out" || { rm -f "$tmp"; die "覆盖 ${out} 失败"; }
+  mv "$tmp" "$out" || { rm -f "$tmp"; die "更新 ${out} 失败"; }
 }
 
-# 按运行目录 .env 的 VECTOR_REPLICAS 重新渲染
+# 按 .env 中的 VECTOR_REPLICAS 重新生成 Vector 编排文件
 render_vector_services() {
   local run_dir="$1" tpl="$2" n
   n=$(vector_replicas "${run_dir}/.env") || return 1
   render_vector_compose "${run_dir}/docker-compose.vector.yaml" "$tpl" "$n"
 }
 
-# 识别当前配置中的 Vector 服务（vector-N）
+# 列出当前配置中的 Vector 服务
 vector_services() {
   local services
   services=$(cd "$1" && docker compose config --services) || return 1
   printf '%s\n' "$services" | awk '/^vector-[0-9]+$/ {print}' | sort
 }
 
-# 分别检查每个 service，避免总数掩盖实例缺失或误扩容。
+# 统计指定 Vector 服务的容器数量
 vector_replica_count() {
   local ids
   ids=$(cd "$1" && docker compose ps -aq "$2") || return 1
@@ -416,11 +412,10 @@ pause_house() {
 }
 
 resume_house() {
-  # --no-deps：只恢复 House，不连带启动其他已停止的服务
   (cd "$1" && docker compose start --no-deps swanlab-house) || return 1
 }
 
-# 按当前配置停止 Vector 容器
+# 停止所有 Vector 容器
 stop_vector_services() {
   local run_dir="$1" services service ids id running project
   services=$(vector_services "$run_dir") || return 1
@@ -432,10 +427,10 @@ stop_vector_services() {
     ids=$(cd "$run_dir" && docker compose ps -aq "$service") || return 1
     for id in $ids; do
       running=$(docker inspect --format '{{.State.Running}}' "$id") || return 1
-      [ "$running" = "false" ] || { log_err "${service} 仍在运行，不能切换缓冲目录的写入进程"; return 1; }
+      [ "$running" = "false" ] || { log_err "${service} 仍在运行，停止失败"; return 1; }
     done
   done
-  # 一并停止配置中已移除、但仍在运行的 Vector 容器
+  # 清理配置中已移除但仍在运行的旧 Vector 容器
   project=$(compose_project_name "$run_dir") || return 1
   ids=$(docker ps -q --filter "label=com.docker.compose.project=${project}") || return 1
   for id in $ids; do
@@ -484,8 +479,7 @@ vector_downstream_ready() {
   ')
 }
 
-# Vector 0.61 的 disk buffer 不再暴露 buffer_size_* 指标，改用 sink 组件计数判断积压：
-# received - sent - discarded = 0 即缓冲为空；首次写入前 sent/discarded 可能不存在，按 0 处理。
+# 通过各 ClickHouse 写入通道的计数判断缓冲是否已发送完（received - sent - discarded == 0）
 vector_buffers_empty() {
   awk '
     /^vector_buffer_max_byte_size\{/ && /buffer_type="disk"/ {
@@ -513,7 +507,7 @@ vector_buffers_empty() {
     }'
 }
 
-# 打印各 sink 的收发计数，用于排查排空失败
+# 打印各写入通道的收发计数，便于排查缓冲未清空原因
 vector_buffer_report() {
   local run_dir="$1" services service metrics
   services=$(vector_services "$run_dir") || return 1
@@ -538,7 +532,7 @@ vector_buffer_report() {
   done
 }
 
-# 内部指标每 30s 采样一次；两次零积压之间留出完整采样周期。
+# 等待所有 Vector 实例缓冲发送完成（连续两次确认无积压）
 wait_vector_buffers_drained() {
   local run_dir="$1" timeout="${2:-180}" services service metrics elapsed=0 zeros=0 all_empty
   services=$(vector_services "$run_dir") || return 1
@@ -547,54 +541,52 @@ wait_vector_buffers_drained() {
     all_empty=1
     for service in $services; do
       vector_http_get "$run_dir" "$service" 8686 /ping >/dev/null || {
-        log_err "${service} 无法响应，不能确认缓冲已排空"; return 1;
+        log_err "${service} 无响应，无法确认缓冲是否已发送完成"; return 1;
       }
       vector_downstream_ready "$run_dir" "$service" || {
-        log_err "${service} 无法访问 ClickHouse，回滚前请先恢复下游"; return 1;
+        log_err "${service} 无法连接 ClickHouse，请先检查 ClickHouse 服务状态"; return 1;
       }
       metrics=$(vector_http_get "$run_dir" "$service" 9090 /metrics) || return 1
       printf '%s\n' "$metrics" | vector_buffers_empty || all_empty=0
     done
     if [ "$all_empty" -eq 1 ]; then zeros=$((zeros + 1)); else zeros=0; fi
-    [ "$zeros" -ge 2 ] && { log_ok "Vector 缓冲已连续两次确认为空"; return 0; }
+    [ "$zeros" -ge 2 ] && { log_ok "Vector 缓冲数据已全部发送完成"; return 0; }
     [ "$((elapsed + 35))" -le "$timeout" ] || break
     sleep 35
     elapsed=$((elapsed + 35))
   done
-  log_err "Vector 缓冲尚未排空；配置和缓冲数据均已保留，恢复下游后重试"
+  log_err "等待 Vector 缓冲发送完成超时；当前配置和缓冲数据均已保留，请检查 ClickHouse 后重试"
   return 1
 }
 
-# 在本机 ClickHouse 执行 SQL（外接实例不操作）
+# 在本机 ClickHouse 执行 SQL
 clickhouse_exec() {
   local run_dir="$1" sql="$2" user pass
   user=$(env_get CLICKHOUSE_USER "$run_dir/.env")
-  # 本机模式 .env 留空，clickhouse 服务固定以 swanlab 运行
   user="${user:-swanlab}"
   pass=$(env_get CLICKHOUSE_PASSWORD "$run_dir/.env")
-  # </dev/null：避免 exec 吞掉调用方循环的 stdin（如批量设置 TTL 时）
   (cd "$run_dir" && docker compose exec -T clickhouse \
     clickhouse-client --user "$user" --password "$pass" --query "$sql" < /dev/null)
 }
 
-# 系统日志表统一 7 天 TTL，按分区异步回收，不重写历史数据。
+# 为本机 ClickHouse 已有系统日志表设置 7 天保留期
 apply_system_log_ttl() {
   local run_dir="$1" profiles tables table ttl_col total=0 failed=0
   profiles=$(env_get COMPOSE_PROFILES "$run_dir/.env")
   case ",${profiles}," in
     *,clickhouse,*) ;;
     *)
-      log_warn "ClickHouse 为外接部署，跳过系统日志 TTL 设置；如有需要请在外部实例手动设置 7 天 TTL"
+      log_warn "ClickHouse 为外接实例，跳过系统日志保留期设置（如有需要请手动配置）"
       return 0
       ;;
   esac
 
   tables=$(clickhouse_exec "$run_dir" \
     "SELECT name FROM system.tables WHERE database='system' AND endsWith(name, '_log') FORMAT TSV" 2>/dev/null) || {
-    log_warn "无法读取 ClickHouse 系统表，跳过系统日志 TTL 设置"
+    log_warn "无法读取 ClickHouse 系统表，跳过系统日志保留期设置"
     return 0
   }
-  [ -n "$tables" ] || { log_ok "无存量系统日志表，跳过 TTL 设置"; return 0; }
+  [ -n "$tables" ] || { log_ok "无已有系统日志表，跳过保留期设置"; return 0; }
 
   while IFS= read -r table; do
     [ -n "$table" ] || continue
@@ -609,23 +601,23 @@ apply_system_log_ttl() {
         "ALTER TABLE system.${table} MODIFY SETTING ttl_only_drop_parts = 1" >/dev/null 2>&1 || true
     else
       failed=$((failed + 1))
-      log_warn "系统日志表 ${table} 设置 TTL 失败，请手动检查"
+      log_warn "系统日志表 ${table} 设置保留期失败，请手动检查"
     fi
   done <<< "$tables"
 
   if [ "$failed" -eq 0 ]; then
-    log_ok "存量系统日志表已设置 7 天 TTL（${total} 张，按分区回收）"
+    log_ok "已为 ${total} 张 ClickHouse 系统日志表设置 7 天保留期"
   else
-    log_warn "系统日志 TTL 设置完成 ${total} 张，其中 ${failed} 张失败，请手动检查"
+    log_warn "系统日志保留期设置完成（共 ${total} 张，${failed} 张失败，请手动检查）"
   fi
 }
 
-# 检查 compose 配置渲染
+# 检查 Compose 配置
 render_check() {
   local run_dir="$1"
   (cd "$run_dir" && docker compose config --quiet) \
-    || die "docker compose 渲染失败，请检查 ${run_dir}/.env 与 docker-compose.yaml"
-  log_ok "compose 渲染通过"
+    || die "Compose 配置检查失败，请检查 ${run_dir}/.env 与 docker-compose.yaml"
+  log_ok "Compose 配置检查通过"
 }
 
 # 获取当前启用的镜像列表
@@ -640,11 +632,11 @@ compose_required_images() {
   printf '%s\n' "$out" | sort -u
 }
 
-# 检查本地镜像完整性
+# 检查本地镜像是否齐全
 verify_local_images() {
   local run_dir="$1" images img missing="" count
   images=$(compose_required_images "$run_dir") || {
-    log_err "无法解析 compose 所需镜像清单（docker compose config 失败？）"
+    log_err "无法解析所需镜像列表，请检查 Compose 配置"
     return 1
   }
   for img in $images; do
@@ -655,24 +647,24 @@ verify_local_images() {
     return 1
   fi
   count=$(printf '%s\n' "$images" | wc -l | tr -d ' ')
-  log_ok "所需镜像均已存在于本地（${count} 个）"
+  log_ok "本地镜像检查通过（共 ${count} 个）"
   return 0
 }
 
-# 拉取镜像，pull 失败或离线模式下校验本地镜像
+# 拉取镜像；离线模式或拉取失败时检查本地镜像
 pull_images() {
   local run_dir="$1" offline="${2:-0}"
   if [ "$offline" -eq 1 ]; then
-    log_info "离线模式：跳过 docker compose pull，校验本地镜像"
+    log_info "离线模式：跳过镜像拉取，改为检查本地镜像"
     verify_local_images "$run_dir"
     return $?
   fi
-  log_info "拉取镜像（docker compose pull）..."
+  log_info "正在拉取镜像..."
   if (cd "$run_dir" && docker compose pull); then
     return 0
   fi
-  log_warn "docker compose pull 失败（离线/内网或 Registry 不可达）"
-  log_info "降级：校验 compose 所需镜像是否已在本地..."
+  log_warn "镜像拉取失败（网络不可达或离线环境）"
+  log_info "改为检查本地是否已有全部所需镜像..."
   verify_local_images "$run_dir"
 }
 
@@ -689,7 +681,7 @@ compose_services_for_profiles() {
   echo "$svcs"
 }
 
-# 检查并等待各服务容器就绪与健康状态
+# 等待各服务容器就绪
 wait_services_healthy() {
   local run_dir="$1" timeout="${2:-300}"
   local svcs vector_svcs failed svc ids id name status run_state info i
@@ -702,12 +694,12 @@ wait_services_healthy() {
     if [ -z "$ids" ]; then
       case "$svc" in
         vector-[0-9]*)
-          log_err "Vector 服务 ${svc} 没有容器"
+          log_err "未找到 Vector 服务容器: ${svc}"
           failed="$failed $svc"
           continue
           ;;
       esac
-      log_warn "服务 ${svc} 没有容器（profile 未激活或未启动），跳过健康等待"
+      log_warn "服务 ${svc} 未启用或未启动，跳过健康检查"
       continue
     fi
     for id in $ids; do
@@ -717,12 +709,10 @@ wait_services_healthy() {
       run_state=""
       i=0
       while [ "$i" -lt "$timeout" ]; do
-        # 一次读取运行状态与健康状态
         info=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null)
         run_state=${info%% *}
         status=${info##* }
         case "$run_state" in
-          # 容器未启动(created) / 已退出 / 崩溃重启 / 已被移除：退出等待
           created|exited|dead|restarting|"") break ;;
         esac
         [ "$status" = "healthy" ] && break
@@ -732,20 +722,20 @@ wait_services_healthy() {
       done
       case "$run_state" in
         created|exited|dead|restarting)
-          echo " ❌ 容器未运行（State.Status=${run_state}，未启动/启动失败或崩溃重启）"
+          echo " ❌ 未运行（状态: ${run_state}）"
           failed="$failed $name"
           ;;
         "")
-          echo " ❌ 容器不存在（inspect 失败，可能已被重建/移除）"
+          echo " ❌ 容器不存在"
           failed="$failed $name"
           ;;
         *)
           if [ "$status" = "healthy" ]; then
-            echo " ✅ healthy"
+            echo " ✅ 正常"
           elif [ "$status" = "none" ]; then
-            echo " ⏭️  无健康检查，跳过"
+            echo " ⏭️  跳过（无健康检查）"
           else
-            echo " ❌ ${status:-timeout}"
+            echo " ❌ 异常（${status:-超时}）"
             failed="$failed $name"
           fi
           ;;
@@ -754,11 +744,11 @@ wait_services_healthy() {
   done
 
   if [ -n "$failed" ]; then
-    log_err "以下容器未在 ${timeout}s 内变为健康:${failed}"
+    log_err "以下服务未在 ${timeout}s 内就绪:${failed}"
     echo "💡 查看日志: cd ${run_dir} && docker compose logs <service>"
     return 1
   fi
-  log_ok "服务健康检查通过"
+  log_ok "所有服务均已就绪"
 }
 
 # ---------------- 收尾输出 ----------------

@@ -4,14 +4,11 @@
 # 用法: ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
 # 示例:
 #   ./migrate.sh /opt/swanlab                       # 原地迁移
-#   ./migrate.sh /opt/swanlab --to /data2/swanlab   # 迁移数据到新目录，保留旧目录
-#   ./migrate.sh /opt/swanlab -o -y                 # 离线镜像与免交互确认
-#
-# 功能：
-#   将旧版（fluent-bit）部署迁移到 docker-v2。
+#   ./migrate.sh /opt/swanlab --to /data2/swanlab   # 复制数据到新目录并保留旧目录
+#   ./migrate.sh /opt/swanlab -o -y                 # 离线镜像且免交互确认
 #
 # 流程：
-#   校验旧部署 → 备份配置 → 等待数据写入完成 → 下线旧容器 → 铺设新配置 → 启动并等待健康检查
+#   校验旧部署 → 备份配置 → 准备 Redis AOF → 停止写入并等待落盘 → 下线旧容器 → 生成新配置 → 启动并校验
 set -o pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -32,10 +29,10 @@ usage() {
   cat <<'EOF'
 用法: ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
 
-  <旧 swanlab 运行目录>  必填：旧版（fluent-bit 架构）部署目录，须显式传入（无默认值）
-  --to <目录>            写入完成后 rsync 数据到新目录，旧目录原样保留（缺省 = 原地迁移）
-  -o, --offline          离线/内网：不拉取镜像，改为校验本地镜像齐备
-  -y, --yes              免交互确认（非交互环境必须显式指定）
+  <旧 swanlab 运行目录>  必填：旧版部署的运行目录（需包含 .env 与 docker-compose.yaml）
+  --to <目录>            将数据复制到新目录并保留旧目录（默认原地迁移）
+  -o, --offline          离线模式：跳过拉取，仅检查本地镜像
+  -y, --yes              跳过交互确认
 
 示例:
   ./migrate.sh /opt/swanlab
@@ -44,7 +41,7 @@ usage() {
 EOF
 }
 
-# ---------------- 0. 参数解析（严格：无默认目录、无 --fast） ----------------
+# ---------------- 0. 参数解析 ----------------
 while [ $# -gt 0 ]; do
   case "$1" in
     --to)
@@ -54,7 +51,7 @@ while [ $# -gt 0 ]; do
     --yes|-y) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --fast)
-      log_err "--fast 已移除：迁移统一为「停止数据上报 → 等待 ClickHouse 写入完成 → 下线旧版部署」标准流程，不再提供丢弃数据的分支"
+      log_err "不再支持 --fast 选项，迁移会自动等待数据写入完成后再切换"
       usage; exit 1 ;;
     -*)
       log_err "未知选项: $1"; usage; exit 1 ;;
@@ -67,43 +64,42 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$LEGACY_DIR" ]; then
-  log_err "必须显式指定旧版运行目录"
+  log_err "请指定旧版运行目录"
   usage
   exit 1
 fi
 
-echo "${bold}===== SwanLab Self-Hosted 存量迁移（docker → docker-v2）=====${reset}"
+echo "${bold}===== SwanLab Self-Hosted 旧版迁移（docker → docker-v2）=====${reset}"
 
 require_docker
 require_compose_v224
 resolve_docker_socket_path
 SOCKET_PATH="${DOCKER_SOCKET_PATH}"
 
-# 确认交互（非交互环境必须显式 --yes）
+# 交互确认（非交互环境需加 --yes）
 confirm_or_die() {
   local prompt="$1"
   if [ "$ASSUME_YES" -eq 1 ]; then return 0; fi
   if [ ! -t 0 ]; then
-    die "非交互环境需要 --yes 显式确认（当前操作: ${prompt}）"
+    die "非交互环境请添加 --yes 参数确认执行"
   fi
   read -r -p "${prompt} (y/N): " ANS_MIGRATE
   [[ "$ANS_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
 }
 
-# ---------------- 1. 旧目录校验（识别旧架构 + 全 local 形态） ----------------
+# ---------------- 1. 检查旧版目录 ----------------
 LEGACY_COMPOSE="${LEGACY_DIR}/docker-compose.yaml"
 LEGACY_ENV="${LEGACY_DIR}/.env"
 { [ -f "$LEGACY_ENV" ] && [ -f "$LEGACY_COMPOSE" ]; } \
-  || die "${LEGACY_DIR} 不是旧版运行目录（缺少 .env / docker-compose.yaml）"
-# -P：获取物理真实路径，用于比对容器 label
+  || die "${LEGACY_DIR} 不是有效的旧版运行目录（缺少 .env 或 docker-compose.yaml）"
 LEGACY_ABS=$(cd "$LEGACY_DIR" && pwd -P)
 
 grep -q 'swanlab-fluentbit' "$LEGACY_COMPOSE" \
-  || die "未在 ${LEGACY_COMPOSE} 中检测到 swanlab-fluentbit——不是旧版（fluent-bit 架构）部署；已迁移过请使用 upgrade.sh"
+  || die "未在 ${LEGACY_COMPOSE} 中检测到旧版配置（swanlab-fluentbit）；如已迁移请使用 upgrade.sh"
 
 for svc in postgres redis clickhouse minio; do
   grep -qE "^  ${svc}:" "$LEGACY_COMPOSE" \
-    || die "旧 compose 缺少 ${svc} 服务定义——migrate.sh 仅支持标准「全 local」形态（四个数据服务均在本机运行）；请先恢复标准形态或参考 docker-v2/README.md「迁移边界」"
+    || die "旧版 docker-compose.yaml 缺少 ${svc} 服务，migrate.sh 仅支持数据服务全部本机部署的环境，详见 docker-v2/README.md"
 done
 
 # 读取旧版凭据与配置
@@ -114,24 +110,21 @@ DATA_PATH_V=$(env_get DATA_PATH "$LEGACY_ENV"); [ -z "$DATA_PATH_V" ] && DATA_PA
 DATA_PATH_V="${DATA_PATH_V%/}"
 EXPOSE_PORT_V=$(env_get EXPOSE_PORT "$LEGACY_ENV"); [ -z "$EXPOSE_PORT_V" ] && EXPOSE_PORT_V="8000"
 { [ -n "$PG_PASS" ] && [ -n "$CH_PASS" ] && [ -n "$MINIO_PASS" ]; } \
-  || die "旧 .env 缺少凭据（POSTGRES_PASSWORD / CLICKHOUSE_PASSWORD / MINIO_ROOT_PASSWORD），无法迁移"
+  || die "旧版 .env 缺少必要密码配置（POSTGRES_PASSWORD / CLICKHOUSE_PASSWORD / MINIO_ROOT_PASSWORD），无法迁移"
 
-# 读取旧版本号
+# 读取版本号
 LEGACY_VERSION=$(grep -oE 'swanlab-server:v[0-9]+\.[0-9]+\.[0-9]+' "$LEGACY_COMPOSE" | head -1 | sed 's/.*:v//')
 TARGET_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
 [ -n "$TARGET_VERSION" ] || die "模板 .env.example 缺少 SWANLAB_VERSION"
 
-# ---------------- 2. 检查旧版部署运行状态 ----------------
+# ---------------- 2. 检查旧版容器运行状态 ----------------
 for c in $LEGACY_CONTAINERS; do
   running=$(docker ps --filter "name=^/${c}$" --format '{{.Names}}' 2>/dev/null)
   [ "$running" = "$c" ] \
-    || die "旧版容器 ${c} 未在运行——迁移要求旧版部署完整运行（数据层四个服务 + 数据上报服务）；请先在 ${LEGACY_ABS} 执行 docker compose up -d 后重试"
+    || die "旧版容器 ${c} 未运行。迁移前请确保旧版所有服务正常启动（可在 ${LEGACY_ABS} 执行 docker compose up -d 后重试）"
 done
 
-# ---------------- 3. 项目一致性检查 ----------------
-# 判定项目中是否存在非旧版 compose 定义的容器。
-# 若容器工作目录不同但服务均定义在旧版 compose 中，允许继续迁移；
-# 若存在未定义的服务，判定为存在其他部署，终止执行。
+# ---------------- 3. 项目冲突检查 ----------------
 project_containers_within_legacy_compose() {
   local ids id svc
   ids=$(docker ps -a --filter "label=com.docker.compose.project=${PROJECT_NAME}" --format '{{.ID}}' 2>/dev/null)
@@ -144,40 +137,37 @@ project_containers_within_legacy_compose() {
 
 if foreign_project_container "$LEGACY_DIR" "$PROJECT_NAME"; then
   if project_containers_within_legacy_compose; then
-    log_warn "compose 项目 ${PROJECT_NAME} 的容器 ${FOREIGN_CONTAINER} 记录的启动目录为 ${FOREIGN_WD}，与传入目录 ${LEGACY_ABS} 不一致"
-    log_warn "旧运行目录应是被移动/重命名过（容器 label 仍指向旧路径）；这些容器就是本次要迁移的旧版部署，继续迁移"
+    log_warn "检测到旧版容器 ${FOREIGN_CONTAINER} 记录的启动目录为 ${FOREIGN_WD}（与当前目录 ${LEGACY_ABS} 不同）"
+    log_warn "目录可能曾被移动或重命名，已确认为待迁移的旧版部署，继续执行"
   else
-    die "compose 项目 ${PROJECT_NAME} 存在其他目录的容器: ${FOREIGN_CONTAINER}
-     • 容器记录的启动目录: ${FOREIGN_WD}
-     • 本次传入的目录:     ${LEGACY_ABS}
-  两者不一致，且容器不属于 ${LEGACY_COMPOSE} 定义的服务（疑似另一份 docker-v2/docker 部署）。
-  两套部署并存时 down 会互相接管容器，因此拒绝迁移。请确认传入目录是否为旧版运行目录；
-  若确为另一份部署，请先在它的运行目录执行 docker compose down 后重试。"
+    die "检测到其他目录存在同名项目（${PROJECT_NAME}）的容器: ${FOREIGN_CONTAINER}
+     • 容器所在目录: ${FOREIGN_WD}
+     • 当前传入目录: ${LEGACY_ABS}
+  该容器不属于本次迁移的旧版部署。请确认传入目录是否正确，或先在对应目录执行 docker compose down 后重试。"
   fi
 fi
 
-# ---------------- 4. --to 档校验 ----------------
+# ---------------- 4. 检查 --to 目标目录 ----------------
 if [ -n "$TO_DIR" ]; then
-  command -v rsync >/dev/null 2>&1 || die "--to 档需要 rsync（未安装）"
+  command -v rsync >/dev/null 2>&1 || die "使用 --to 需要安装 rsync"
   if [ -e "$TO_DIR" ] && [ -n "$(ls -A "$TO_DIR" 2>/dev/null)" ]; then
     die "目标目录已存在且非空: ${TO_DIR}"
   fi
   case "$DATA_PATH_V" in
-    /*) die "--to 档不支持绝对路径 DATA_PATH（${DATA_PATH_V}，数据不随目录迁移）；请改用原地迁移" ;;
+    /*) die "DATA_PATH 为绝对路径（${DATA_PATH_V}），不支持 --to 复制，请直接原地迁移" ;;
   esac
 fi
 
-# ---------------- 5. 磁盘预检 ----------------
-# 预留 Vector 缓冲与运行余量（迁移默认 1 个实例）；--to 模式额外计入数据目录体积
+# ---------------- 5. 磁盘空间检查 ----------------
 case "$DATA_PATH_V" in
   /*) DISK_CHECK_PATH="$DATA_PATH_V" ;;
   *)  DISK_CHECK_PATH="${LEGACY_ABS}/${DATA_PATH_V}" ;;
 esac
 if [ -n "$TO_DIR" ]; then
   USED_KB=$(du -sk "$DISK_CHECK_PATH" 2>/dev/null | awk '{print $1}')
-  [ -n "$USED_KB" ] || die "无法统计数据目录用量: ${DISK_CHECK_PATH}"
+  [ -n "$USED_KB" ] || die "无法统计数据目录大小: ${DISK_CHECK_PATH}"
   NEED_GIB=$(( (USED_KB + 1048575) / 1024 / 1024 + $(vector_disk_recommended 1) ))
-  log_info "--to 档磁盘预检：数据用量 $(( USED_KB / 1024 / 1024 ))GiB，要求剩余 ≥ ${NEED_GIB}GiB（数据副本 + 运行余量）"
+  log_info "目标目录磁盘检查：当前数据约 $(( USED_KB / 1024 / 1024 ))GiB，建议剩余 ≥ ${NEED_GIB}GiB"
   check_disk_space "$TO_DIR" "$NEED_GIB" confirm
 else
   check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" confirm
@@ -186,20 +176,20 @@ fi
 # ---------------- 6. 迁移摘要与确认 ----------------
 echo
 echo "${bold}----- 迁移摘要 -----${reset}"
-echo "  旧架构:   docker（fluent-bit）v${LEGACY_VERSION:-未知}（${LEGACY_ABS}）"
-echo "  目标:     docker-v2 v${TARGET_VERSION}（$([ -n "$TO_DIR" ] && echo "$TO_DIR" || echo "原地 ${LEGACY_ABS}")）"
-echo "  端口:     ${EXPOSE_PORT_V}    数据目录: ${DATA_PATH_V}"
-echo "  数据层:   全 local（pg/redis/CH/minio 本机容器，凭据与数据目录沿用）"
-echo "  业务副本: server/auth/house/next ×2，cloud ×1（可在新 .env 调整）"
+echo "  当前部署: 旧版 Docker v${LEGACY_VERSION:-未知}（${LEGACY_ABS}）"
+echo "  目标版本: docker-v2 v${TARGET_VERSION}（$([ -n "$TO_DIR" ] && echo "$TO_DIR" || echo "原地迁移")）"
+echo "  端口    : ${EXPOSE_PORT_V}    数据目录: ${DATA_PATH_V}"
+echo "  数据服务: 全部本机部署（沿用原有凭据与数据目录）"
+echo "  业务副本: server/auth/house/next ×2，cloud ×1（迁移后可在 .env 中调整）"
 echo
-log_warn "迁移会停机：下线旧版部署到启动新部署期间服务不可用（分钟级）"
+log_warn "迁移期间服务将短暂中断（通常为数分钟）"
 confirm_or_die "确认开始迁移?"
 
-# ---------------- 7. 备份旧版配置文件 ----------------
+# ---------------- 7. 备份旧版配置 ----------------
 BACKUP_DIR="${LEGACY_ABS}/backups/pre-migrate-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$BACKUP_DIR"
 cp "$LEGACY_COMPOSE" "$LEGACY_ENV" "$BACKUP_DIR/" \
-  || die "配置快照失败（${BACKUP_DIR}）——旧版部署未做任何变更"
+  || die "备份配置失败（${BACKUP_DIR}），旧版部署未受影响"
 {
   echo "date=$(date '+%Y-%m-%dT%H:%M:%S%z')"
   echo "from=docker(fluent-bit) v${LEGACY_VERSION:-unknown}"
@@ -207,15 +197,97 @@ cp "$LEGACY_COMPOSE" "$LEGACY_ENV" "$BACKUP_DIR/" \
   echo "dir=${LEGACY_ABS}"
   echo "hostname=$(hostname 2>/dev/null)"
 } > "$BACKUP_DIR/metadata.txt"
-# 在运行目录备份旧版 compose 与 .env 文件
 cp "$LEGACY_COMPOSE" "${LEGACY_ABS}/docker-compose.legacy.yaml.bak"
 cp "$LEGACY_ENV" "${LEGACY_ABS}/.env.legacy.bak"
-log_ok "配置快照: ${BACKUP_DIR}（compose / .env / metadata；数据卷未做快照——未修改即可回滚）"
+log_ok "已备份旧版配置到 ${BACKUP_DIR}（仅配置文件，不含数据库数据备份）"
 
-# 等待写入完成：停止数据上报后，轮询 ClickHouse 行数。连续采样稳定表示存量数据已写完。
+# 新版默认开启 Redis AOF，若旧版未开启则先在线开启并等待持久化完成，避免重启后空库启动
+legacy_redis_cli() {
+  docker exec swanlab-redis redis-cli --raw "$@" 2>/dev/null
+}
+
+prepare_legacy_redis_aof() {
+  local current info deadline
+  local aof_enabled rewriting scheduled rewrite_status write_status
+
+  LEGACY_REDIS_DBSIZE=$(legacy_redis_cli DBSIZE | tr -d '\r')
+  case "$LEGACY_REDIS_DBSIZE" in
+    ''|*[!0-9]*)
+      log_err "无法读取旧版 Redis 键数量"
+      return 1
+      ;;
+  esac
+  current=$(legacy_redis_cli CONFIG GET appendonly | tr -d '\r' | tail -1)
+  case "$current" in
+    yes)
+      log_ok "旧版 Redis 已开启 AOF（当前键数: ${LEGACY_REDIS_DBSIZE}）"
+      ;;
+    no)
+      log_warn "旧版 Redis 未开启 AOF（当前键数: ${LEGACY_REDIS_DBSIZE}），正在迁移前自动开启..."
+      legacy_redis_cli CONFIG SET appendonly yes >/dev/null || {
+        log_err "开启 Redis AOF 失败"
+        return 1
+      }
+      ;;
+    *)
+      log_err "无法获取旧版 Redis AOF 状态"
+      return 1
+      ;;
+  esac
+
+  log_info "正在等待 Redis AOF 初始化完成（最长 600s）..."
+  deadline=$((SECONDS + 600))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    info=$(legacy_redis_cli INFO persistence | tr -d '\r') || return 1
+    aof_enabled=$(printf '%s\n' "$info" | sed -n 's/^aof_enabled://p')
+    rewriting=$(printf '%s\n' "$info" | sed -n 's/^aof_rewrite_in_progress://p')
+    scheduled=$(printf '%s\n' "$info" | sed -n 's/^aof_rewrite_scheduled://p')
+    rewrite_status=$(printf '%s\n' "$info" | sed -n 's/^aof_last_bgrewrite_status://p')
+    write_status=$(printf '%s\n' "$info" | sed -n 's/^aof_last_write_status://p')
+    if [ "$aof_enabled" = "1" ] && [ "$rewriting" = "0" ] && [ "$scheduled" = "0" ] \
+      && [ "$rewrite_status" = "ok" ] && [ "$write_status" = "ok" ]; then
+      log_ok "Redis AOF 已就绪"
+      return 0
+    fi
+    sleep 5
+  done
+  log_err "等待 Redis AOF 初始化超时"
+  return 1
+}
+
+save_legacy_redis_rdb() {
+  log_info "正在保存 Redis 数据快照..."
+  legacy_redis_cli SAVE >/dev/null || {
+    log_err "保存 Redis 快照失败"
+    return 1
+  }
+  log_ok "Redis 快照已保存"
+}
+
+verify_migrated_redis() {
+  local run_dir="$1" before="$2" after
+  after=$( (cd "$run_dir" && docker compose exec -T redis redis-cli --raw DBSIZE </dev/null) 2>/dev/null | tr -d '\r')
+  case "$after" in
+    ''|*[!0-9]*)
+      log_err "无法读取迁移后的 Redis 键数量"
+      return 1
+      ;;
+  esac
+  if [ "$before" -gt 0 ] && [ "$after" -eq 0 ]; then
+    log_err "Redis 迁移前有 ${before} 个键，迁移后为 0，数据可能未正确加载"
+    return 1
+  fi
+  if [ "$after" -lt "$before" ]; then
+    log_warn "Redis 键数变化: ${before} → ${after}（减少可能为过期键自动清理，请按需确认）"
+  else
+    log_ok "Redis 数据校验通过（键数: ${before} → ${after}）"
+  fi
+}
+
+# 等待 ClickHouse 写入落盘（行数连续稳定即认为写完）
 drain_poll() {
   local last="" cur stable=0 failures=0 deadline=$((SECONDS + 150))
-  log_info "等待 ClickHouse 写入完成（轮询行数，5s 间隔，连续 3 次稳定即完成，超时 150s）"
+  log_info "正在等待 ClickHouse 写入完成（最长 150s）..."
   while [ $SECONDS -lt $deadline ]; do
     cur=$(docker exec swanlab-clickhouse clickhouse-client \
             --user swanlab --password "$CH_PASS" \
@@ -227,7 +299,7 @@ drain_poll() {
       failures=0
       if [ "$cur" = "$last" ]; then
         stable=$((stable + 1))
-        [ "$stable" -ge 2 ] && { log_ok "写入完成（ClickHouse 行数稳定: ${cur} rows）"; return 0; }
+        [ "$stable" -ge 2 ] && { log_ok "ClickHouse 数据已全部落盘（当前行数: ${cur}）"; return 0; }
       else
         stable=0
       fi
@@ -238,50 +310,53 @@ drain_poll() {
   return 1
 }
 
-# ---------------- 8. 停止数据上报服务 ----------------
-log_info "停止数据上报（swanlab-house / swanlab-server）..."
-(cd "$LEGACY_DIR" && docker compose stop swanlab-house swanlab-server) \
-  || die "stop 失败——旧版部署状态未知，请在 ${LEGACY_ABS} 执行 docker compose ps 检查后重试"
+# ---------------- 8. 准备 Redis AOF ----------------
+prepare_legacy_redis_aof \
+  || die "Redis AOF 准备失败，旧版服务仍在运行，请检查 Redis 日志与磁盘空间后重试"
 
-# 中止处理：重新启动数据上报服务并退出
+# ---------------- 9. 停止数据写入服务 ----------------
+log_info "正在停止数据写入服务（swanlab-house / swanlab-server）..."
+(cd "$LEGACY_DIR" && docker compose stop swanlab-house swanlab-server) \
+  || die "停止服务失败，请在 ${LEGACY_ABS} 执行 docker compose ps 检查后重试"
+
 abort_restore() {
-  log_warn "中止迁移：恢复旧版部署的数据上报（house / server）..."
+  log_warn "迁移中止，正在恢复旧版服务..."
   (cd "$LEGACY_DIR" && docker compose start swanlab-house swanlab-server) \
     || log_err "恢复失败，请手动执行: (cd ${LEGACY_ABS} && docker compose start swanlab-house swanlab-server)"
-  die "迁移已中止（数据未受影响，旧版部署继续运行；确认 ClickHouse 状态后可重试）"
+  die "迁移已中止，旧版服务已恢复运行（数据未受影响）"
 }
 
-# ---------------- 9. 等待 ClickHouse 写入完成 ----------------
+save_legacy_redis_rdb || abort_restore
+
+# ---------------- 10. 等待 ClickHouse 写入完成 ----------------
 drain_poll || abort_restore
 
-# ---------------- 10. 下线旧版部署 ----------------
-log_info "下线旧版部署（docker compose down；数据卷与目录数据均保留）..."
+# ---------------- 11. 停止旧版容器 ----------------
+log_info "正在停止旧版容器（数据目录会保留）..."
 (cd "$LEGACY_DIR" && docker compose down) \
-  || die "down 失败——旧版部署可能已部分停止，请在 ${LEGACY_ABS} 执行 docker compose ps 检查；数据未受影响"
+  || die "停止旧版容器失败，请在 ${LEGACY_ABS} 执行 docker compose ps 检查（数据未受影响）"
 
-# ---------------- 11. 准备目标目录 ----------------
+# ---------------- 12. 准备目标目录 ----------------
 if [ -n "$TO_DIR" ]; then
-  # 创建目标目录并获取物理绝对路径
   mkdir -p "$TO_DIR"
   TO_ABS=$(cd "$TO_DIR" && pwd -P)
   mkdir -p "${TO_ABS}/${DATA_PATH_V}"
-  log_info "rsync 数据目录 ${DISK_CHECK_PATH} → ${TO_ABS}/${DATA_PATH_V} ..."
+  log_info "正在复制数据目录 ${DISK_CHECK_PATH} → ${TO_ABS}/${DATA_PATH_V} ..."
   rsync -a "${DISK_CHECK_PATH}/" "${TO_ABS}/${DATA_PATH_V}/" \
-    || die "rsync 失败——旧目录原样保留，可重试；目标半成品目录: ${TO_ABS}"
-  log_ok "数据副本完成（旧目录原样保留: ${LEGACY_ABS}）"
+    || die "复制数据失败（旧目录未改动），排查后可清理 ${TO_ABS} 重试"
+  log_ok "数据复制完成（旧目录已保留: ${LEGACY_ABS}）"
   DEST_DIR="$TO_ABS"
 else
   DEST_DIR="$LEGACY_DIR"
 fi
 
-# ---------------- 12. 铺设配置文件与合并环境变量 ----------------
-log_info "铺设 docker-v2 模板到 ${DEST_DIR} ..."
-cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${DEST_DIR}/" || die "铺设 docker-compose.yaml 失败"
+# ---------------- 13. 生成新配置文件 ----------------
+log_info "正在生成 docker-v2 配置文件到 ${DEST_DIR} ..."
+cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${DEST_DIR}/" || die "复制 docker-compose.yaml 失败"
 rm -rf "${DEST_DIR}/config"
-cp -r "${SCRIPT_DIR}/config" "${DEST_DIR}/config" || die "铺设 config 失败"
+cp -r "${SCRIPT_DIR}/config" "${DEST_DIR}/config" || die "复制 config 目录失败"
 
-# 以 .env.example 为模板，合并旧版 .env 配置项，并写入新架构参数。
-# 合并数据源使用备份文件，避免覆盖影响。
+# 基于 .env.example 合并旧版 .env 中的非空配置
 LEGACY_ENV_SRC="${BACKUP_DIR}/.env"
 ENV_FILE="${DEST_DIR}/.env"
 cp "${SCRIPT_DIR}/.env.example" "$ENV_FILE" || die "生成 ${ENV_FILE} 失败"
@@ -289,17 +364,17 @@ chmod 600 "$ENV_FILE"
 
 merged=0
 while IFS='=' read -r key val || [ -n "$key" ]; do
-  key="${key//[[:space:]]/}"            # 去键名空白/CR（含 Windows 换行残留）
-  val="${val%$'\r'}"                     # 值只裁掉 CR，保留其余字符原样
+  key="${key//[[:space:]]/}"
+  val="${val%$'\r'}"
   case "$key" in ''|'#'*) continue ;; esac
   case "$key" in *[!A-Za-z0-9_]*) log_warn "旧 .env 键名非法，已跳过: ${key}"; continue ;; esac
-  [ -n "$val" ] || continue              # 空值保留模板默认配置
+  [ -n "$val" ] || continue
   env_set "$key" "$val" "$ENV_FILE"
   merged=$((merged + 1))
 done < "$LEGACY_ENV_SRC"
-log_ok "已合并旧 .env 存量配置（${merged} 项；空值不覆盖模板默认）"
+log_ok "已继承旧版 .env 中的 ${merged} 项配置"
 
-# 写入新架构参数与已有凭据
+# 写入新版参数与原有凭据
 env_set COMPOSE_PROJECT_NAME    "$PROJECT_NAME"        "$ENV_FILE"
 env_set SWANLAB_VERSION         "$TARGET_VERSION"      "$ENV_FILE"
 env_set DOCKER_SOCKET_PATH      "$SOCKET_PATH"         "$ENV_FILE"
@@ -310,21 +385,20 @@ env_set DATA_PATH               "$DATA_PATH_V"         "$ENV_FILE"
 env_set POSTGRES_PASSWORD       "$PG_PASS"             "$ENV_FILE"
 env_set CLICKHOUSE_PASSWORD     "$CH_PASS"             "$ENV_FILE"
 env_set MINIO_ROOT_PASSWORD     "$MINIO_PASS"          "$ENV_FILE"
-log_ok "已生成 ${ENV_FILE}（沿用旧凭据、端口与数据目录；外接变量留空 = 本机默认）"
-# 渲染 Vector 服务（默认 1 个实例，装后可用 configure.sh --vector N 调整）
+log_ok "已生成配置文件 ${ENV_FILE}（沿用原有凭据、端口与数据目录）"
 render_vector_compose "${DEST_DIR}/docker-compose.vector.yaml" \
   "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$(vector_replicas "$ENV_FILE")" \
-  || die "渲染 Vector 服务失败"
+  || die "生成 Vector 配置失败"
 
-# ---------------- 13. 校验配置与拉取镜像 ----------------
-validate_env "$ENV_FILE" || die "迁移生成的 .env 校验失败（旧版部署已下线；回滚见下方提示）"
+# ---------------- 14. 校验配置与拉取镜像 ----------------
+validate_env "$ENV_FILE" || die "生成的 .env 校验失败（旧版容器已停止，可按下方提示回滚）"
 render_check "$DEST_DIR"
 
 rollback_hint() {
-  echo "   回滚（恢复旧架构，数据层未做任何修改）:"
+  echo "   回滚方法（仅恢复旧版配置，不还原数据库与 Redis 持久化变更）:"
   if [ -n "$TO_DIR" ]; then
     echo "     1. (cd ${DEST_DIR} && docker compose down)"
-    echo "     2. (cd ${LEGACY_ABS} && docker compose up -d)     # 旧目录原样保留"
+    echo "     2. (cd ${LEGACY_ABS} && docker compose up -d)"
   else
     echo "     1. (cd ${LEGACY_ABS} && docker compose down)"
     echo "     2. cd ${LEGACY_ABS} && cp docker-compose.legacy.yaml.bak docker-compose.yaml && cp .env.legacy.bak .env"
@@ -333,30 +407,35 @@ rollback_hint() {
 }
 
 pull_images "$DEST_DIR" "$OFFLINE" \
-  || { log_err "镜像不可用（旧版部署已下线）"; rollback_hint; exit 1; }
+  || { log_err "镜像不可用（旧版容器已停止）"; rollback_hint; exit 1; }
 
-# ---------------- 14. 启动服务与健康检查 ----------------
-log_info "启动 docker-v2（docker compose up -d，schema 迁移由 server-migrate 先行完成）..."
-(cd "$DEST_DIR" && docker compose up -d) || { log_err "up -d 失败"; rollback_hint; exit 1; }
-wait_services_healthy "$DEST_DIR" || { log_err "服务未恢复健康"; rollback_hint; exit 1; }
+# ---------------- 15. 启动服务并校验 ----------------
+log_info "正在启动 docker-v2 服务..."
+(cd "$DEST_DIR" && docker compose up -d) || { log_err "服务启动失败"; rollback_hint; exit 1; }
+wait_services_healthy "$DEST_DIR" || { log_err "部分服务未能就绪"; rollback_hint; exit 1; }
+verify_migrated_redis "$DEST_DIR" "$LEGACY_REDIS_DBSIZE" \
+  || { log_err "Redis 数据校验失败"; rollback_hint; exit 1; }
 
-# 系统日志表已停止写入；存量数据设置 7 天 TTL，由后台按分区回收
-log_info "设置存量 ClickHouse 系统日志 TTL（7 天）..."
+log_info "正在为 ClickHouse 已有系统日志表设置 7 天保留期..."
 apply_system_log_ttl "$DEST_DIR"
 
-# ---------------- 15. 输出迁移结果 ----------------
+# ---------------- 16. 迁移完成 ----------------
 echo
-echo "${green}${bold}迁移完成: 旧版(docker + fluent-bit) v${LEGACY_VERSION:-unknown} → docker-v2 v${TARGET_VERSION}${reset}"
+echo "${green}${bold}迁移完成: 旧版 Docker v${LEGACY_VERSION:-未知} → docker-v2 v${TARGET_VERSION}${reset}"
 print_access_urls "$EXPOSE_PORT_V"
-echo "📁 运行目录: ${DEST_DIR}（数据 ${DATA_PATH_V}，原地未动/已复制）"
-echo "🧰 快照: ${BACKUP_DIR}（旧 compose / .env / metadata.txt；pg 等数据卷未修改）"
+if [ -n "$TO_DIR" ]; then
+  echo "📁 运行目录: ${DEST_DIR}（数据目录 ${DATA_PATH_V}，已复制到新目录）"
+else
+  echo "📁 运行目录: ${DEST_DIR}（数据目录 ${DATA_PATH_V}，原地保留）"
+fi
+echo "🧰 旧版配置备份: ${BACKUP_DIR}（仅配置文件，不含数据库数据备份）"
 echo
 echo "${bold}----- 后续操作 -----${reset}"
-echo "  1. 日常巡检:    ${SCRIPT_DIR}/check.sh ${DEST_DIR}"
-echo "  2. 切外接依赖:  ${SCRIPT_DIR}/configure.sh ${DEST_DIR}（迁移固定全 local；切外接在此操作，pg/CH/S3 有数据时搬迁单独规划）"
-echo "  3. 稳定运行后清理不再使用的旧数据卷（会丢弃其中未写入的残留缓冲）:"
+echo "  1. 状态检查:     ${SCRIPT_DIR}/check.sh ${DEST_DIR}"
+echo "  2. 切换外部服务: ${SCRIPT_DIR}/configure.sh ${DEST_DIR}（如需改用外部数据库或对象存储）"
+echo "  3. 稳定运行后可清理旧版遗留数据卷:"
 echo "       docker volume rm swanlab-house fluent-bit"
-[ -n "$TO_DIR" ] && echo "  4. 旧目录 ${LEGACY_ABS} 原样保留（回切旧架构需先下线 docker-v2 部署）"
+[ -n "$TO_DIR" ] && echo "  4. 旧目录 ${LEGACY_ABS} 已原样保留（如需切回旧版，请先在 ${DEST_DIR} 执行 docker compose down）"
 echo
-echo "${bold}----- 回滚（如需恢复旧架构）-----${reset}"
+echo "${bold}----- 回滚方法（如需恢复旧版）-----${reset}"
 rollback_hint

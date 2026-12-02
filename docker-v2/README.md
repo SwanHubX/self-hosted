@@ -225,6 +225,8 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 - **前提**：旧版容器实例运行状态健康；如需外接，请**先执行 `migrate.sh` 原地迁移，再执行 `configure.sh` 切换外接数据库配置**。
 - **参数**：传入旧版实例安装生成的**运行目录**（一般是 `swanlab`，目录下包含 `.env`、`docker-compose.yaml`、`data/`），而非仓库中的 `docker/` 模板目录。
 - **迁移边界**：仅支持「旧版全本机部署 → docker-v2 全本机部署」；数据层在旧版就是外接形态时不支持自动迁移，迁移完成后可再用 `configure.sh` 切换外接。
+- **Redis 持久化转换**：脚本会在旧实例在线时执行 `CONFIG GET appendonly`；若为 RDB-only，会在停机前在线启用 AOF 并等待初始 rewrite 完成。停止 House/server 后再执行 `SAVE`，新栈启动后检查 Redis DB0 键数，防止以空库启动。初始 rewrite 可能增加磁盘 I/O 与内存占用，请在维护窗口执行并预留资源。
+- **回滚边界**：迁移快照只包含配置文件，不包含 PostgreSQL、ClickHouse、MinIO、Redis 数据快照；恢复旧 compose/.env 不会自动还原数据库结构或数据。
 
 ```bash
 ./migrate.sh <path_to_swanlab>                            # 原地迁移（数据库相关文件原地保留）

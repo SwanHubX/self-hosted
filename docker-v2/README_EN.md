@@ -225,6 +225,8 @@ Migrate a legacy `docker/` (fluent-bit) deployment to `docker-v2` with minimal d
 - **Prerequisites**: the legacy containers must be running and healthy. If you need external services, run `migrate.sh` first, then use `configure.sh` to switch to them.
 - **Argument**: pass the **run directory** created by the legacy installer (usually `swanlab`, containing `.env`, `docker-compose.yaml` and `data/`), not the `docker/` template directory in the repository.
 - **Scope**: only migrations from an all-local legacy deployment to an all-local docker-v2 deployment are supported. If the legacy deployment already uses external services, automatic migration is not supported. Migrate first, then switch to the external services with `configure.sh`.
+- **Redis persistence conversion**: the script runs `CONFIG GET appendonly` while the legacy instance is online. For an RDB-only instance, it enables AOF online and waits for the initial rewrite before downtime. After stopping House/server it runs `SAVE`, then checks the Redis DB0 key count after starting the new stack to prevent an empty-database startup. The initial rewrite can increase disk I/O and memory usage; use a maintenance window and reserve sufficient resources.
+- **Rollback boundary**: migration snapshots contain configuration files only, not PostgreSQL, ClickHouse, MinIO, or Redis data snapshots. Restoring the legacy compose/.env files does not roll back database schemas or data.
 
 ```bash
 ./migrate.sh <path_to_swanlab>                            # in-place migration (database files stay in place)

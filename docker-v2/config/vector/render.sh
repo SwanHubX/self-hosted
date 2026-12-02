@@ -1,8 +1,6 @@
 #!/bin/bash
-# 单引号内是待替换的字面占位符（${CLICKHOUSE_*}），不应由 shell 展开
 # shellcheck disable=SC2016
-# Vector 0.57 起默认关闭配置内环境变量插值；启动前把 ${CLICKHOUSE_*} 渲染为具体值。
-# 配置值都在 YAML 双引号字符串中：先按 YAML 规则转义 \、" 和控制字符，再按 bash 替换规则编码。
+# 启动 Vector 前将模板中的 ${CLICKHOUSE_*} 占位符替换为实际环境变量值
 set -euo pipefail
 
 SRC=${VECTOR_CONFIG_TEMPLATE:-/etc/vector/vector.yaml}
