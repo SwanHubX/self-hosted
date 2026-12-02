@@ -6,11 +6,11 @@
   <img alt="SwanLab" src="readme_files/swanlab-logo-single.svg" width="70" height="70">
 </picture>
 
-<h1>Self-Hosted SwanLab</h1>
+<h1>SwanLab Self-Hosted</h1>
 
-Self-hosted SwanLab service supports Docker, cloud app, and fully offline deployment
+Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in environments without internet access
 
-<a href="https://swanlab.cn">🔥 Online SwanLab</a> · <a href="https://docs.swanlab.cn/en/self_host/kubernetes/deploy.html">📃 Documentation</a> · <a href="https://github.com/SwanHubX/self-hosted/issues">Report Issues</a> · <a href="https://hub.docker.com/search?q=swanlab">DockerHub</a>
+<a href="https://swanlab.cn">🔥 SwanLab Online</a> · <a href="https://docs.swanlab.cn/en/self_host/kubernetes/deploy.html">📃 Documentation</a> · <a href="https://github.com/SwanHubX/self-hosted/issues">Report an Issue</a> · <a href="https://hub.docker.com/search?q=swanlab">Docker Hub</a>
 
 [中文](./README.md) / English
 
@@ -18,17 +18,104 @@ Self-hosted SwanLab service supports Docker, cloud app, and fully offline deploy
 
 ## 📖 Table of Contents
 
-- [🌟 Recent Updates](#-recent-updates)
-- [🚄 Quick Deployment](#-quick-deployment)
-- [🔌 SDK Version Compatibility](#-sdk-version-compatibility)
-- [🚀 Upgrade Version](#-upgrade-version)
+- [🚄 Quick Start](#-quick-start)
+- [🖼️ Pulling Images](#-pulling-images)
+- [🚀 Upgrading](#-upgrading)
+- [🌟 Release Notes](#-release-notes)
+- [🔌 SDK Compatibility](#-sdk-compatibility)
 - [📚 Resources](#-resources)
 
 <br>
 
-## 🌟 Recent Updates
+## 🚄 Quick Start
 
-> 🤔 **How to upgrade from an old version**：After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.6.4`
+### Docker-v2 Deployment (Recommended)
+
+We recommend `docker-v2` for multi-replica services with a Vector metrics pipeline and optional external data services.
+
+```bash
+git clone https://github.com/swanhubx/self-hosted.git
+cd self-hosted/docker-v2
+./install.sh
+```
+
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, intranet deployment, and [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment).
+
+### Docker Compose Single-Instance Deployment (Legacy)
+
+Recommended for single-node deployments and small-to-medium teams. See [docker/README_EN.md](./docker/README_EN.md) and the [Docker Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/deploy.html) for configuration details.
+
+```bash
+git clone https://github.com/swanhubx/self-hosted.git
+cd self-hosted/docker
+```
+
+- **Global (Docker Hub):**
+  ```bash
+  ./install-dockerhub.sh
+  ```
+- **China mainland (mirror registry):**
+  ```bash
+  ./install.sh
+  ```
+
+### Kubernetes
+
+For production-grade, high-availability cluster deployments, refer to the [Kubernetes Deployment Guide](https://docs.swanlab.cn/en/self_host/kubernetes/deploy.html).
+
+<br>
+
+## 🖼️ Pulling Images
+
+Pull images ahead of deployment or upgrade to reduce downtime. For intranet environments or hosts without internet access, bundle the images and copy the archive to the target host.
+
+```bash
+cd self-hosted/scripts
+
+./pull-images.sh --v2         # pull all docker-v2 images
+./pull-images.sh --v2 --list  # print the image list only
+./pull-images.sh --v2 --save  # pull and save to swanlab_images.tar (for intranet deployment)
+
+./pull-images.sh              # legacy docker (fluent-bit) images
+```
+
+- Image tags match `SWANLAB_VERSION` in `docker-v2/.env.example`; run `git pull` first so the script's image list matches the target release
+- Both `docker-v2/upgrade.sh` and the legacy `docker/upgrade.sh` pull images before restarting. If a pull fails, docker-v2 falls back to locally available images and proceeds only when all required images are present; the legacy script aborts. In both cases, running services are left untouched.
+- Load the bundle on the target host: `docker load -i swanlab_images.tar`
+
+<br>
+
+## 🚀 Upgrading
+
+### Docker-v2 Deployment Upgrade
+
+Pull the latest changes and run the upgrade script from the `docker-v2` directory:
+
+```bash
+git pull
+cd docker-v2
+./upgrade.sh ./swanlab
+```
+
+`./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
+
+### Legacy Single-Instance Deployment Upgrade
+
+Pull the latest changes and run the upgrade script in the `docker` directory to perform an in-place upgrade:
+
+```bash
+git pull
+cd docker
+./upgrade.sh
+```
+
+> 💡 **Registry migration note (when upgrading from `< v3.3.0`):** Starting with `v3.3.0`, all infrastructure and application images are hosted under `repo.swanlab.cn`. During your first upgrade from an earlier release, `upgrade.sh` will automatically update the image references in `docker-compose.yaml` and pull the new images. You can clean up legacy images afterward with `docker image prune`.
+
+<br>
+
+## 🌟 Release Notes
+
+> 🤔 **How to upgrade from an old version**:After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.6.4`
 
 **v3.6.4 (2026.11.18)**
 
@@ -44,7 +131,7 @@ Self-hosted SwanLab service supports Docker, cloud app, and fully offline deploy
 
 **v3.5.0 (2026.10.13)**
 
-- 📊 Added experiment focus feature: hovering over the corresponding legend or experiment automatically highlights it.
+- 📊 Added an experiment focus feature: hovering over a legend or experiment automatically highlights it.
 - 🦜 Optimized the experiment pinning feature in the sidebar, supporting more flexible experiment filtering methods.
 - 📉 Added experiment group aggregation settings.
 - 🐞 Fixed rendering anomalies in line charts when encountering extreme values of ±1e308.
@@ -158,7 +245,7 @@ Self-hosted SwanLab service supports Docker, cloud app, and fully offline deploy
 - Feature: Line chart creation and editing features launched; configure charts with data source selection, supporting multiple metrics in the same chart
 - Feature: Add Tag feature for experiments
 - Feature: Support Log Scale for line graphs; support drag-and-drop grouping; add swanlab.OpenApi open interfaces
-- Feature: Add 「Default Space」 and 「Default Visibility」 configuration, used to specify that projects are created under the corresponding organization by default
+- Feature: Added "Default Space" and "Default Visibility" settings to choose the default organization for new projects.
 - Optimize: Fix data loss when uploading large amounts of metrics
 - Optimize: Greatly improve the performance when uploading metrics
 - BugFix: Fix the issue where some experiments cannot be automatically closed
@@ -169,69 +256,11 @@ SwanLab images have been updated to v1.1. Users who are deploying for the first 
 
 <br>
 
-## 🚄 Kubernetes Quick Deployment
+## 🔌 SDK Compatibility
 
-Please view [this document](https://docs.swanlab.cn/en/self_host/kubernetes/deploy.html)
+The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/SwanLab) Python SDK versions for each self-hosted release:
 
-## 🚄 Docker Quick Deployment
-
-### 1. Manual Deployment
-
-Clone the repository:
-
-```bash
-git clone https://github.com/swanhubx/self-hosted.git
-cd self-hosted/docker
-```
-
-**Method 1:** Deploy using [DockerHub](https://hub.docker.com/search?q=swanlab) image source:
-
-```bash
-./install-dockerhub.sh
-```
-
-**Method 2:** Quick deployment for users in China:
-
-```bash
-./install.sh
-```
-
-### 2. One-click Script Deployment
-
-**Method 1:** Deploy using [DockerHub](https://hub.docker.com/search?q=swanlab) image source:
-
-```bash
-curl -sO https://raw.githubusercontent.com/swanhubx/self-hosted/main/docker/install-dockerhub.sh && bash install.sh
-```
-
-**Method 2:** Quick deployment for users in China:
-
-```bash
-curl -sO https://raw.githubusercontent.com/swanhubx/self-hosted/main/docker/install.sh && bash install.sh
-```
-
-See also: [docker/README.md](./docker/README.md) for more details
-
-Tutorial documentation: [Deploy with Docker](https://docs.swanlab.cn/en/self_host/docker/deploy.html)
-
-<br>
-
-## 🚀 Upgrade Version
-
-After cloning the repository and syncing the latest code, run `./upgrade.sh` under the `docker` directory to upgrade and restart to the latest version.
-
-```bash
-cd docker
-bash ./upgrade.sh
-```
-
-<br>
-
-## 🔌 SDK Version Compatibility
-
-The compatibility of the self-hosted version with the SDK (i.e., [swanlab](https://github.com/SwanHubX/SwanLab) Python library) is shown in the following table:
-
-| Self-hosted Version | Supported SDK Version                     |
+| Self-hosted Version | Supported SDK Versions                    |
 | ------------------- | ----------------------------------------- |
 | v3.6.4              | v0.7.6 ~ v0.10.6                          |
 | v3.6.0              | v0.7.6 ~ v0.10.5                          |
@@ -260,14 +289,11 @@ The compatibility of the self-hosted version with the SDK (i.e., [swanlab](https
 | v1.2                | v0.6.0 ~ v0.6.4                           |
 | v1.1                | v0.6.0 ~ v0.6.4                           |
 
-[dockerhub-shield]: https://img.shields.io/docker/v/swanlab/swanlab-next?color=369eff&label=docker&labelColor=black&logoColor=white&style=flat-square
-[dockerhub-link]: https://hub.docker.com/r/swanlab/swanlab-next/tags
-
 <br>
 
 ## 📚 Resources
 
-- [Offline deployment for pure offline environments](https://docs.swanlab.cn/en/self_host/docker/offline-deployment.html)
-- [Tencent Cloud app deployment](https://docs.swanlab.cn/en/self_host/alibabacloud-computenest.html)
-- [Alibaba Cloud Compute Nest deployment](https://docs.swanlab.cn/en/self_host/tencentcloud-app.html)
-- [FAQ](https://docs.swanlab.cn/en/self_host/kubernetes/faq.html)
+- [Deployment Without Internet Access](https://docs.swanlab.cn/en/self_host/docker/offline-deployment.html)
+- [Alibaba Cloud Compute Nest Deployment](https://docs.swanlab.cn/en/self_host/alibabacloud-computenest.html)
+- [Tencent Cloud Marketplace Deployment](https://docs.swanlab.cn/en/self_host/tencentcloud-app.html)
+- [Frequently Asked Questions (FAQ)](https://docs.swanlab.cn/en/self_host/kubernetes/faq.html)

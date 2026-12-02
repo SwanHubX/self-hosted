@@ -3,6 +3,7 @@
 .DS_Store
 .vscode
 .zed
+/CLAUDE.md
 
 # Playground
 playground
@@ -11,4 +12,11 @@ playground
 .key
 data
 .env
+.env.tmp.*
 docker/swanlab
+docker-v2/swanlab
+# 由 install/upgrade/configure 渲染生成
+docker-v2/docker-compose.vector.yaml
+# 仓库根执行 install.sh 的默认运行目录
+*/swanlab/
+*.legacy.bak

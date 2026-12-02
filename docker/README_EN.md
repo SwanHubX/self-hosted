@@ -2,15 +2,15 @@
 
 [中文](./README.md)
 
-> First, make sure you have [docker](https://docs.docker.com/engine/install/) installed on your server. If not installed, you can refer to the [documentation](https://docs.docker.com/engine/install/), or use our installation script [scripts/install-docker.sh](../scripts/install-docker.sh).
-> If your server does not have Docker Compose plugin, you can refer to the [documentation](https://github.com/docker/compose/) for downloading and installing. Alternatively, you can use our provided installation script [scripts/install-docker-compose.sh](../scripts/install-docker-compose.sh).
+> Make sure [Docker](https://docs.docker.com/engine/install/) is installed on your server. If not, see the [Docker installation guide](https://docs.docker.com/engine/install/) or use [`scripts/install-docker.sh`](../scripts/install-docker.sh).
+> If the Docker Compose plugin is missing, see the [Docker Compose documentation](https://github.com/docker/compose/) or use [`scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh).
 
 ### Online Deployment
 
-When the server can be connected to the network, simply execute the `./install-dockerhub.sh` script to start deployment. After successful deployment, you will see the **SwanLab** logo below.
+If the server has internet access, run `./install-dockerhub.sh` to deploy. When installation finishes, you will see the **SwanLab** banner below.
 
 ```bash
-$ ./install.sh
+$ ./install-dockerhub.sh
 
 ...
    _____                    _           _
@@ -26,20 +26,20 @@ $ ./install.sh
 🥰 Congratulations, self-hosted SwanLab can be accessed using {IP}:8000
 ```
 
-> If deploying on Windows system, use the `install-nowsl.sh` script after completing Docker Desktop installation.
+> On Windows, run `install-nowsl.sh` after installing Docker Desktop.
 
-### Offline Deployment
+### Intranet Deployment
 
-1. **Download Images on a Networked Machine:** On a machine with internet access and a Docker environment, download the necessary images by running the script located at `scripts/pull-images.sh` with the `--save` option. After the script completes, it will generate a file named `swanlab_images.tar` in the current directory. This file contains the compressed archive of all the required images. **Please ensure that the machine used for downloading has Docker properly installed and running.**
-2. **Transfer the Archive to the Target Machine:** Upload the `swanlab_images.tar` file to your target machine. (You can use tools like `sftp` for this purpose).
-3. **Load Images on the Target Machine:** On the target server, run the command `docker load -i swanlab_images.tar` to load the images from the archive. After the loading process is complete, you can verify the image list using the `docker images` command. It should display all the images contained in the archive.
-4. **Install SwanLab:** Proceed with the installation by executing `./install.sh`, following the same steps as the online deployment method.
+1. **Pull the images on a host with internet access:** Run `scripts/pull-images.sh --save`. The script creates `swanlab_images.tar` in the working directory, containing all required images. Make sure Docker is installed and running on that host.
+2. **Copy the archive to the target host:** Upload `swanlab_images.tar` to the target host, for example with `scp` or `sftp`.
+3. **Load the images on the target host:** Run `docker load -i swanlab_images.tar`, then `docker images` to verify that all images from the archive are present.
+4. **Install SwanLab:** Run `./install.sh` and follow the same steps as an online installation.
 
-#### Private Deployment (Optional)
+#### Private Registry (Optional)
 
-If your air-gapped environment hosts images in a private Harbor registry instead of importing them via `docker load`:
+If your intranet uses a private Harbor registry instead of `docker load`:
 
-1. On a machine with internet access, pull all images listed in [scripts/pull-images.sh](../scripts/pull-images.sh) and push them to your internal Harbor. The `self-hosted/...` repository suffix must be preserved as-is (including the two-level paths `minio/minio` and `minio/mc`):
+1. On a host with internet access, pull every image listed in [scripts/pull-images.sh](../scripts/pull-images.sh) and push it to your internal Harbor. Keep the `self-hosted/...` repository suffix unchanged, including the two-level paths `minio/minio` and `minio/mc`:
 
    ```bash
    HARBOR="harbor.example.com/swanlab"   # replace with your registry
@@ -50,29 +50,29 @@ If your air-gapped environment hosts images in a private Harbor registry instead
    done
    ```
 
-2. Replace the image prefix `repo.swanlab.cn` in `swanlab/docker-compose.yaml` on the deployment machine with `harbor.example.com/swanlab`.
-3. **Upgrade order:** After each release, pre-push the new images using the steps above before running `./upgrade.sh`. The registry migration logic in `upgrade.sh` never rewrites custom Harbor domains, so keep the compose prefix consistent with your Harbor path.
+2. On the target host, replace the image prefix `repo.swanlab.cn` in `swanlab/docker-compose.yaml` with `harbor.example.com/swanlab`.
+3. **Upgrade order:** After each release, push the new images to your registry using the steps above before running `./upgrade.sh`. `upgrade.sh` never rewrites custom Harbor domains, so keep the compose image prefix consistent with your Harbor path.
 
 ### Port Configuration
 
-If you deploy on a server and want to access and record experiments remotely, make sure to open the following two ports:
+To access experiments remotely, open the following port:
 
 | Port | Configurable | Description                                                                                           |
 | ---- | ------------ | ----------------------------------------------------------------------------------------------------- |
-| 8000 | Yes          | Gateway service port. Handles external requests. For public deployments, consider setting it to `80`. |
+| 8000 | Yes          | Gateway port for external requests. For public deployments, consider using `80`.                      |
 
-### Configurable Items
+### Configuration Options
 
-The script will prompt for two configurable items during execution:
+The installer prompts for two settings:
 
-1. Data storage path, default is `./data`. It's recommended to choose a fixed path for long-term storage, such as `/data`.
-2. Service exposure port, default is `8000`. If deployed on a public server, it can be set to `80`.
+1. Data directory (default: `./data`). Use a fixed path for long-term storage, such as `/data`.
+2. Service port (default: `8000`). On a public server, you can use `80`.
 
-If interactive configuration is not needed, the script also provides three command line options:
+For non-interactive installs, the script accepts three options:
 
-- `-d`: Specify the data storage path
-- `-p`: Service exposure port
-- `-s`: Skip interactive configuration. If you don't want interactive configuration, you must add `-s`
+- `-d`: Data directory
+- `-p`: Service port
+- `-s`: Skip prompts. Required for non-interactive installs.
 
 For example, to specify the storage path as `/data` and expose port `80`:
 
@@ -80,14 +80,14 @@ For example, to specify the storage path as `/data` and expose port `80`:
 $ ./install.sh -d /data -p 80 -s
 ```
 
-### Execution Results
+### What the Installer Creates
 
-After successful script execution, a `swanlab/` directory will be created, and two files will be generated in the current directory:
+The installer creates a `swanlab/` directory containing:
 
-- `docker-compose.yaml`: Configuration file for Docker Compose
-- `.env`: Corresponding key file, storing the initialization password for the database
+- `docker-compose.yaml`: Docker Compose configuration
+- `.env`: environment file with the initial database password
 
-Execute `docker compose ps -a` in the current directory to check the running status of all containers:
+Run `docker compose ps -a` in that directory to check container status:
 
 ```bash
 $ docker compose ps -a                                                                                                                                                                (base)
@@ -105,10 +105,10 @@ swanlab-server       repo.swanlab.cn/self-hosted/swanlab-server:v1              
 swanlab-traefik      repo.swanlab.cn/self-hosted/traefik:v3.1                         "/entrypoint.sh trae…"   traefik          22 minutes ago   Up 22 minutes (healthy)   0.0.0.0:8000->80/tcp, [::]:8000->80/tcp
 ```
 
-You can view the logs of each container by executing `docker compose logs <container_name>`.
+View container logs with `docker compose logs <container_name>`.
 
 ### Upgrade
 
-Execute `./upgrade.sh` to upgrade seamlessly.
+Run `./upgrade.sh` to upgrade.
 
-> The upgrade automatically migrates legacy registry layouts (Tencent CCR / early ACR naming) to `repo.swanlab.cn`. The first migrated upgrade re-pulls all images; old ones can be cleaned up with `docker image prune`. Offline / private-Harbor users should pre-push images first (see [Offline Deployment](#offline-deployment)). Compose files referencing a custom Harbor domain are never rewritten automatically.
+> The upgrade automatically migrates legacy registry layouts (Tencent CCR / early ACR naming) to `repo.swanlab.cn`. The first upgrade after migration re-pulls all images; old ones can be cleaned up with `docker image prune`. For intranet deployments or private Harbor registries, push the images first (see [Intranet Deployment](#intranet-deployment)). Compose files that reference a custom Harbor domain are never rewritten automatically.

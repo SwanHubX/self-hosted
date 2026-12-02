@@ -1,0 +1,315 @@
+#!/bin/bash
+# SwanLab Self-Hosted（docker-v2）升级脚本
+#
+# 用法: ./upgrade.sh [运行目录(默认 ./swanlab)] [选项]
+#   (默认)              预拉镜像 → 备份配置 → 更新模板 → 重启服务 → 等待就绪
+#   --check             仅执行升级前检查（版本、磁盘、配置与容器状态），不做修改
+#   --version X.Y.Z     指定目标版本（默认取模板 .env.example 中的 SWANLAB_VERSION）
+#   --offline | -o      离线模式：跳过拉取，仅校验本地镜像
+#   --rollback <dir>    手动回滚到 backups/pre-upgrade-<时间戳>/ 中的配置与镜像版本（不改动数据库）
+#   --yes | -y          跳过交互确认
+#
+# 注意：升级会短暂中断服务，请在维护窗口执行。
+# 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，升级会自动保留。
+set -o pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+
+TARGET_DIR="swanlab"
+CHECK_ONLY=0
+ROLLBACK_DIR=""
+TARGET_VERSION=""
+ASSUME_YES=0
+OFFLINE=0
+
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) CHECK_ONLY=1; shift ;;
+    --rollback) [ -n "${2:-}" ] || die "--rollback 需要备份目录"; ROLLBACK_DIR="$2"; shift 2 ;;
+    --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
+    --offline|-o) OFFLINE=1; shift ;;
+    --yes|-y) ASSUME_YES=1; shift ;;
+    -*) die "未知选项: $1" ;;
+    *) POSITIONAL+=("$1"); shift ;;
+  esac
+done
+[ ${#POSITIONAL[@]} -gt 0 ] && TARGET_DIR="${POSITIONAL[0]}"
+
+echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
+
+require_compose_v224
+[ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
+[ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
+
+# ---------------- --rollback 分支 ----------------
+if [ -n "$ROLLBACK_DIR" ]; then
+  [ -d "$ROLLBACK_DIR" ] || die "回滚目录不存在: ${ROLLBACK_DIR}"
+  ROLLBACK_DIR=$(cd "$ROLLBACK_DIR" && pwd -P)
+  { [ -f "${ROLLBACK_DIR}/docker-compose.yaml" ] && [ -f "${ROLLBACK_DIR}/.env" ]; } \
+    || die "回滚目录缺少 docker-compose.yaml 或 .env（应为 backups/pre-upgrade-<时间戳>/）"
+  [ -f "${TARGET_DIR}/.env" ] || die "目标目录未安装（缺少 ${TARGET_DIR}/.env），请先运行 install.sh"
+
+  require_docker
+  validate_env "${ROLLBACK_DIR}/.env" || die "备份的 .env 校验失败，当前配置未修改"
+  ROLLBACK_OVERRIDE="${ROLLBACK_DIR}/docker-compose.override.yaml"
+  ROLLBACK_COMPOSE=(-f "${ROLLBACK_DIR}/docker-compose.yaml")
+  [ -f "$ROLLBACK_OVERRIDE" ] && ROLLBACK_COMPOSE+=(-f "$ROLLBACK_OVERRIDE")
+  (cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" --env-file "${ROLLBACK_DIR}/.env" \
+    "${ROLLBACK_COMPOSE[@]}" config --quiet) \
+    || die "备份的 Compose 配置校验失败，当前配置未修改"
+  log_info "正在暂停数据写入，确认 Vector 缓冲发送完成后执行回滚..."
+  pause_house "$TARGET_DIR" || die "暂停数据写入失败，当前配置未修改"
+  wait_vector_buffers_drained "$TARGET_DIR" \
+    || die "缓冲数据尚未发送完成，回滚已中止；当前配置与缓冲数据均已保留"
+  stop_vector_services "$TARGET_DIR" || die "停止 Vector 失败，当前配置未修改"
+
+  # 回滚前先备份当前状态
+  PRE_ROLLBACK="${TARGET_DIR}/backups/pre-rollback-$(date +%Y%m%d%H%M%S)"
+  mkdir -p "$PRE_ROLLBACK"
+  cp "${TARGET_DIR}/docker-compose.yaml" "${TARGET_DIR}/.env" "$PRE_ROLLBACK/"
+  [ -f "${TARGET_DIR}/docker-compose.vector.yaml" ] \
+    && cp "${TARGET_DIR}/docker-compose.vector.yaml" "$PRE_ROLLBACK/"
+  [ -f "${TARGET_DIR}/docker-compose.override.yaml" ] \
+    && cp "${TARGET_DIR}/docker-compose.override.yaml" "$PRE_ROLLBACK/"
+  [ -d "${TARGET_DIR}/config" ] && cp -r "${TARGET_DIR}/config" "$PRE_ROLLBACK/"
+  log_ok "已备份当前配置到 ${PRE_ROLLBACK}"
+
+  # 还原配置文件
+  cp -f "${ROLLBACK_DIR}/docker-compose.yaml" "${ROLLBACK_DIR}/.env" "${TARGET_DIR}/"
+  if [ -f "${ROLLBACK_DIR}/docker-compose.vector.yaml" ]; then
+    cp -f "${ROLLBACK_DIR}/docker-compose.vector.yaml" "${TARGET_DIR}/"
+  else
+    log_warn "备份中不含 docker-compose.vector.yaml，将按 VECTOR_REPLICAS 重新生成"
+    render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \
+      "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$(vector_replicas "${TARGET_DIR}/.env")" \
+      || die "生成 Vector 配置失败（原配置已备份于 ${PRE_ROLLBACK}）"
+  fi
+  if [ -f "$ROLLBACK_OVERRIDE" ]; then
+    cp -f "$ROLLBACK_OVERRIDE" "${TARGET_DIR}/docker-compose.override.yaml"
+  elif [ -f "${TARGET_DIR}/docker-compose.override.yaml" ]; then
+    rm -f "${TARGET_DIR}/docker-compose.override.yaml"
+    log_warn "备份中不含 docker-compose.override.yaml，已移除当前覆盖文件（原文件已备份于 ${PRE_ROLLBACK}）"
+  fi
+  if [ -d "${ROLLBACK_DIR}/config" ]; then
+    rm -rf "${TARGET_DIR}/config"
+    cp -r "${ROLLBACK_DIR}/config" "${TARGET_DIR}/"
+  fi
+
+  validate_env "${TARGET_DIR}/.env" || die "还原后的 .env 校验失败（原配置已备份于 ${PRE_ROLLBACK}）"
+  render_check "${TARGET_DIR}"
+
+  require_docker
+  log_info "正在按回滚配置重启服务..."
+  (cd "${TARGET_DIR}" && docker compose up -d) || die "回滚启动失败（原配置已备份于 ${PRE_ROLLBACK}）"
+  wait_services_healthy "${TARGET_DIR}" || exit 1
+
+  log_ok "回滚完成（仅恢复配置与镜像版本，未改动数据库；回滚前备份位于 ${PRE_ROLLBACK}）"
+  exit 0
+fi
+
+# ---------------- 通用前置检查 ----------------
+{ [ -f "${TARGET_DIR}/.env" ] && [ -f "${TARGET_DIR}/docker-compose.yaml" ]; } \
+  || die "${TARGET_DIR} 不是有效的运行目录（缺少 .env 或 docker-compose.yaml），请先运行 install.sh"
+
+TEMPLATE_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
+[ -n "$TEMPLATE_VERSION" ] || die "模板 .env.example 缺少 SWANLAB_VERSION"
+CURRENT_VERSION=$(env_get SWANLAB_VERSION "${TARGET_DIR}/.env")
+[ -n "$TARGET_VERSION" ] || TARGET_VERSION="$TEMPLATE_VERSION"
+case "$TARGET_VERSION" in
+  [0-9]*.[0-9]*.[0-9]*) ;;
+  *) die "--version 格式应为 X.Y.Z（当前: ${TARGET_VERSION}）" ;;
+esac
+
+# ---------------- 升级前检查 ----------------
+echo "${bold}----- 升级前检查 -----${reset}"
+echo "  当前版本: ${CURRENT_VERSION:-未知}"
+echo "  目标版本: ${TARGET_VERSION}（模板版本: ${TEMPLATE_VERSION}）"
+if [ "$CURRENT_VERSION" = "$TARGET_VERSION" ]; then
+  log_warn "当前版本与目标版本相同，将继续重新部署"
+fi
+
+# 若旧 .env 未设置 VECTOR_REPLICAS，则按当前实例数补齐
+OLD_VECTOR_SERVICES=$(vector_services "$TARGET_DIR") || die "无法解析当前配置中的 Vector 服务"
+REPLICAS=$(env_get VECTOR_REPLICAS "${TARGET_DIR}/.env")
+if [ -z "$REPLICAS" ]; then
+  REPLICAS=$(printf '%s\n' "$OLD_VECTOR_SERVICES" | awk 'NF {n++} END {print n+0}')
+  [ "$REPLICAS" -ge 1 ] || REPLICAS=1
+  log_info "将在 .env 中补充 VECTOR_REPLICAS=${REPLICAS}"
+fi
+case "$REPLICAS" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${REPLICAS}'）" ;; esac
+[ "$REPLICAS" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${REPLICAS}）"
+echo "  Vector 实例: ${REPLICAS}"
+
+# 检查数据目录磁盘空间
+DATA_PATH_V=$(env_get DATA_PATH "${TARGET_DIR}/.env")
+[ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
+case "$DATA_PATH_V" in
+  /*) CHECK_PATH="$DATA_PATH_V" ;;
+  *)  CHECK_PATH="${TARGET_DIR}/${DATA_PATH_V}" ;;
+esac
+check_disk_space "$CHECK_PATH" \
+  "$(vector_disk_recommended "$REPLICAS" "${TARGET_DIR}/.env")" \
+  warn \
+  "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
+
+# 配置校验
+validate_env "${TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
+render_check "${TARGET_DIR}"
+
+OVERRIDE_FILE=$(compose_override_file "$TARGET_DIR" || true)
+[ -n "$OVERRIDE_FILE" ] && log_info "检测到自定义覆盖文件: ${OVERRIDE_FILE}（升级时将保留）"
+if [ -z "$OVERRIDE_FILE" ] && [ -f "${TARGET_DIR}/docker-compose.override.yml" ]; then
+  log_warn "检测到 docker-compose.override.yml；升级备份仅识别 .yaml 后缀，建议重命名为 docker-compose.override.yaml"
+fi
+
+# 预检新版本编排模板
+PRECHECK_DIR=$(mktemp -d) || die "创建临时目录失败"
+cp "${SCRIPT_DIR}/docker-compose.yaml" "${PRECHECK_DIR}/" || die "复制模板失败"
+render_vector_compose "${PRECHECK_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" || die "生成新版本 Vector 配置失败"
+NEW_COMPOSE=(-f "${PRECHECK_DIR}/docker-compose.yaml")
+[ -n "$OVERRIDE_FILE" ] && NEW_COMPOSE+=(-f "$OVERRIDE_FILE")
+(cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" --env-file "${TARGET_DIR}/.env" \
+  "${NEW_COMPOSE[@]}" config --quiet) \
+  || { rm -rf "$PRECHECK_DIR"; die "新版本配置校验失败，升级已中止，当前服务未受影响"; }
+NEW_VECTOR_SERVICES=$( (cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" \
+  --env-file "${TARGET_DIR}/.env" "${NEW_COMPOSE[@]}" config --services) ) \
+  || { rm -rf "$PRECHECK_DIR"; die "无法解析新版本服务列表，升级已中止"; }
+rm -rf "$PRECHECK_DIR"
+NEW_VECTOR_SERVICES=$(printf '%s\n' "$NEW_VECTOR_SERVICES" | awk '/^vector-[0-9]+$/ {print}' | sort)
+[ -n "$NEW_VECTOR_SERVICES" ] || die "新版本配置中缺少 Vector 服务，升级已中止"
+LOST_VECTOR=""
+for svc in $OLD_VECTOR_SERVICES; do
+  case " $(printf '%s' "$NEW_VECTOR_SERVICES" | tr '\n' ' ') " in
+    *" $svc "*) ;;
+    *) LOST_VECTOR="${LOST_VECTOR} ${svc}" ;;
+  esac
+done
+if [ -n "$LOST_VECTOR" ]; then
+  log_err "新配置中缺少以下 Vector 服务:${LOST_VECTOR}"
+  log_err "升级会覆盖 ${TARGET_DIR}/docker-compose.yaml，请将自定义服务迁移到 ${TARGET_DIR}/docker-compose.override.yaml 后重试。"
+  exit 1
+fi
+
+# 容器状态概览
+(cd "${TARGET_DIR}" && docker compose ps) || true
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  log_ok "升级前检查完成，未做任何修改"
+  exit 0
+fi
+
+# 正式升级需要 Docker 服务运行
+require_docker
+
+# ---------------- 确认 ----------------
+if [ "$ASSUME_YES" -eq 0 ]; then
+  read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
+  [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
+fi
+
+# ---------------- 1. 提前拉取目标版本镜像 ----------------
+PREPULL_DIR=$(mktemp -d)
+# shellcheck disable=SC2064
+trap "rm -rf '${PREPULL_DIR}'" EXIT
+cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${PREPULL_DIR}/"
+cp -r "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
+cp "${TARGET_DIR}/.env" "${PREPULL_DIR}/.env"
+if [ -n "$OVERRIDE_FILE" ]; then
+  cp "$OVERRIDE_FILE" "${PREPULL_DIR}/docker-compose.override.yaml"
+fi
+env_set SWANLAB_VERSION "$TARGET_VERSION" "${PREPULL_DIR}/.env"
+env_set VECTOR_REPLICAS "$REPLICAS" "${PREPULL_DIR}/.env"
+render_vector_compose "${PREPULL_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" \
+  || die "生成临时拉取配置失败（当前服务未受影响）"
+log_info "正在拉取目标版本镜像（${CURRENT_VERSION:-?} → ${TARGET_VERSION}）..."
+pull_images "$PREPULL_DIR" "$OFFLINE" \
+  || die "镜像拉取失败，升级已中止（当前服务未受影响）。请检查网络或镜像仓库权限；离线环境请参考 scripts/pull-images.sh --v2"
+rm -rf "$PREPULL_DIR"
+trap - EXIT
+
+# ---------------- 2. 备份当前配置 ----------------
+BACKUP_DIR="${TARGET_DIR}/backups/pre-upgrade-$(date +%Y%m%d%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+BACKUP_DIR=$(cd "$BACKUP_DIR" && pwd)
+cp "${TARGET_DIR}/docker-compose.yaml" "${TARGET_DIR}/.env" "$BACKUP_DIR/" \
+  || die "备份配置文件失败（${BACKUP_DIR}）"
+if [ -f "${TARGET_DIR}/docker-compose.vector.yaml" ]; then
+  cp "${TARGET_DIR}/docker-compose.vector.yaml" "$BACKUP_DIR/" \
+    || die "备份 docker-compose.vector.yaml 失败（${BACKUP_DIR}）"
+fi
+if [ -n "$OVERRIDE_FILE" ]; then
+  cp "$OVERRIDE_FILE" "$BACKUP_DIR/" || die "备份覆盖文件失败（${BACKUP_DIR}）"
+fi
+cp -r "${TARGET_DIR}/config" "$BACKUP_DIR/" \
+  || die "备份 config 目录失败（${BACKUP_DIR}）"
+{
+  echo "date=$(date '+%Y-%m-%dT%H:%M:%S%z')"
+  echo "from_version=${CURRENT_VERSION}"
+  echo "to_version=${TARGET_VERSION}"
+  echo "compose_override=$([ -n "$OVERRIDE_FILE" ] && echo yes || echo no)"
+  echo "hostname=$(hostname 2>/dev/null)"
+} > "$BACKUP_DIR/metadata.txt"
+log_ok "已备份当前配置到 ${BACKUP_DIR}"
+
+# 替换配置前先停止写入与 Vector
+log_info "正在暂停数据写入并停止 Vector（数据目录会保留）..."
+pause_house "$TARGET_DIR" || die "暂停数据写入失败，升级已中止"
+stop_vector_services "$TARGET_DIR" || die "停止 Vector 失败，升级已中止（尚未替换配置）"
+
+# ---------------- 3. 更新配置文件与版本号 ----------------
+cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${TARGET_DIR}/"
+rm -rf "${TARGET_DIR}/config"
+cp -r "${SCRIPT_DIR}/config" "${TARGET_DIR}/config"
+env_set SWANLAB_VERSION "$TARGET_VERSION" "${TARGET_DIR}/.env"
+env_set VECTOR_REPLICAS "$REPLICAS" "${TARGET_DIR}/.env"
+render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \
+  "${SCRIPT_DIR}/docker-compose.vector.yaml.tpl" "$REPLICAS" \
+  || die "生成 Vector 配置失败。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+
+# 检查新模板是否有新增配置项
+MISSING_KEYS=""
+while IFS='=' read -r key _; do
+  case "$key" in ''|'#'*) continue ;; esac
+  grep -qE "^${key}=" "${TARGET_DIR}/.env" || MISSING_KEYS="${MISSING_KEYS} ${key}"
+done < "${SCRIPT_DIR}/.env.example"
+[ -n "$MISSING_KEYS" ] && log_warn "新版本有新增配置项（当前使用默认值）:${MISSING_KEYS}，如需自定义可参考 ${SCRIPT_DIR}/.env.example"
+
+# ---------------- 4. 校验配置与本地镜像 ----------------
+validate_env "${TARGET_DIR}/.env" || die "更新后的 .env 校验失败。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+render_check "${TARGET_DIR}"
+
+verify_local_images "${TARGET_DIR}" \
+  || die "本地镜像不完整。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+
+# ---------------- 5. 启动服务 ----------------
+# 先确认旧缓冲数据发送完成，再启动全部服务
+VECTOR_SERVICES=$(vector_services "$TARGET_DIR") \
+  || die "无法解析新配置中的 Vector 服务（备份位于 ${BACKUP_DIR}）"
+[ -n "$VECTOR_SERVICES" ] \
+  || die "新配置中缺少 Vector 服务（备份位于 ${BACKUP_DIR}）"
+log_info "正在启动网关与 Vector，等待旧缓冲数据发送完成..."
+# shellcheck disable=SC2086
+(cd "$TARGET_DIR" && docker compose up -d --wait --wait-timeout 180 gateway $VECTOR_SERVICES) \
+  || die "网关或 Vector 启动失败（配置备份与缓冲数据均已保留）"
+wait_vector_buffers_drained "$TARGET_DIR" \
+  || die "旧缓冲数据尚未发送完成，请检查 ClickHouse 后重试升级"
+
+log_info "正在启动全部服务..."
+(cd "${TARGET_DIR}" && docker compose up -d) \
+  || die "服务启动失败。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+wait_services_healthy "${TARGET_DIR}" || {
+  log_err "部分服务未能就绪。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
+  exit 1
+}
+
+log_info "正在为 ClickHouse 已有系统日志表设置 7 天保留期..."
+apply_system_log_ttl "${TARGET_DIR}"
+
+# ---------------- 6. 完成 ----------------
+log_ok "升级完成: ${CURRENT_VERSION:-?} → ${TARGET_VERSION}"
+echo "💡 如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"

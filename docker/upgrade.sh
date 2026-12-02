@@ -162,6 +162,14 @@ update_service_version() {
     " "$COMPOSE_FILE"
 }
 
+# apply all target versions to the compose file
+apply_target_versions() {
+    update_self_hosted_version "3.6.4"
+    update_version "3.6.4"
+    update_service_version "fluent-bit" "3.1"
+    update_service_version "traefik" "3.1"
+}
+
 # update self-hosted version
 update_self_hosted_version() {
     local full_version="$1"
@@ -334,6 +342,7 @@ read -p "Updating the container version will restart docker compose. Do you agre
 
 # Detect and use appropriate docker compose commands
 detect_and_run_docker_compose() {
+    local action="${1:-up}"
     local -a compose_cmd=()
 
     # check docker compose
@@ -348,21 +357,76 @@ detect_and_run_docker_compose() {
         exit 1
     fi
 
-    echo "🚀 Starting Docker services with: ${compose_cmd[*]} -f \"$COMPOSE_FILE\" up -d"
-    "${compose_cmd[@]}" -f "$COMPOSE_FILE" up -d
+    if [ "$action" = "pull" ]; then
+        echo "📦 Pulling images with: ${compose_cmd[*]} -f \"$COMPOSE_FILE\" pull"
+        "${compose_cmd[@]}" -f "$COMPOSE_FILE" pull
+    elif [ "$action" = "verify-local" ]; then
+        local images img missing="" count
+        images=$("${compose_cmd[@]}" -f "$COMPOSE_FILE" config --images 2>/dev/null)
+        if [ -z "$images" ]; then
+            images=$("${compose_cmd[@]}" -f "$COMPOSE_FILE" config 2>/dev/null \
+                | awk '/^[[:space:]]+image: /{print $2}' | tr -d '"')
+        fi
+        images=$(printf '%s\n' "$images" | awk 'NF' | sort -u)
+        if [ -z "$images" ]; then
+            echo "❌ Failed to resolve required images from compose file." >&2
+            return 1
+        fi
+        for img in $images; do
+            docker image inspect "$img" >/dev/null 2>&1 || missing="${missing} ${img}"
+        done
+        if [ -n "$missing" ]; then
+            echo "❌ Missing local images:${missing}" >&2
+            return 1
+        fi
+        count=$(printf '%s\n' "$images" | wc -l | tr -d ' ')
+        echo "✅ All required images are available locally (${count})."
+        return 0
+    else
+        echo "🚀 Starting Docker services with: ${compose_cmd[*]} -f \"$COMPOSE_FILE\" up -d"
+        "${compose_cmd[@]}" -f "$COMPOSE_FILE" up -d
+    fi
 }
 
 # # check y or Y
 if [[ "$confirm" == [yY] || "$confirm" == [yY][eE][sS] ]]; then
     echo "begin update"
+
+    # 0. 停机前提前拉取镜像：在临时副本上套用 registry/版本变更后再拉取；失败时回退校验本地镜像，原配置与运行中服务均不受影响
+    echo "📦 Pulling target images before stopping services (running services are not affected)..."
+    PREPULL_COMPOSE=$(mktemp "${COMPOSE_FILE}.prepull.XXXXXX") \
+      || { echo "❌ Failed to create temporary compose file" >&2; exit 1; }
+    cp "$COMPOSE_FILE" "$PREPULL_COMPOSE" \
+      || { echo "❌ Failed to copy ${COMPOSE_FILE}" >&2; rm -f "$PREPULL_COMPOSE"; exit 1; }
+    # shellcheck disable=SC2064  # 立即展开路径
+    trap "rm -f '${PREPULL_COMPOSE}' '${PREPULL_COMPOSE}.bak'" EXIT
+    ORIGINAL_COMPOSE="$COMPOSE_FILE"
+    COMPOSE_FILE="$PREPULL_COMPOSE"
+    migrate_registry
+    apply_target_versions
+    if ! detect_and_run_docker_compose pull; then
+      echo "⚠️  Image pull failed (offline/intranet or registry unreachable); checking local images..." >&2
+      if ! detect_and_run_docker_compose verify-local; then
+        COMPOSE_FILE="$ORIGINAL_COMPOSE"
+        echo "❌ Required images are not available; upgrade aborted and running services were not affected." >&2
+        exit 1
+      fi
+    fi
+    COMPOSE_FILE="$ORIGINAL_COMPOSE"
+    trap - EXIT
+    rm -f "$PREPULL_COMPOSE" "${PREPULL_COMPOSE}.bak"
+
+    # 1. 真正的升级：变更 compose 前，在同目录 backups/ 下留一份带时间戳的副本
+    BACKUP_DIR="$(dirname "$COMPOSE_FILE")/backups"
+    mkdir -p "$BACKUP_DIR" \
+      || { echo "❌ Failed to create ${BACKUP_DIR}" >&2; exit 1; }
+    COMPOSE_BACKUP="${BACKUP_DIR}/$(basename "$COMPOSE_FILE").bak.$(date +%Y%m%d%H%M%S)"
+    cp "$COMPOSE_FILE" "$COMPOSE_BACKUP" \
+      || { echo "❌ Failed to back up ${COMPOSE_FILE}" >&2; exit 1; }
+    echo "💾 Compose backup: ${COMPOSE_BACKUP}"
     # migrate legacy registry (Tencent CCR -> repo.swanlab.cn), must run before version bumps
     migrate_registry
-    # 更新设置页面版本号
-    update_self_hosted_version "3.6.4"
-    # update all containers version
-    update_version "3.6.4"
-    update_service_version "fluent-bit" "3.1"
-    update_service_version "traefik" "3.1"
+    apply_target_versions
 
     # update DATABASE_URL_REPLICA
     if ! grep -q "DATABASE_URL_REPLICA" "$COMPOSE_FILE"; then
@@ -435,8 +499,13 @@ if [[ "$confirm" == [yY] || "$confirm" == [yY][eE][sS] ]]; then
     fi
     # 确保 fluent-bit 使用内置配置（含 histogram 分流）
     ensure_fluent_bit_conf
-    # restart docker-compose
-    detect_and_run_docker_compose
+    # restart docker-compose；失败时保留新 compose，由用户决定是否回滚
+    if ! detect_and_run_docker_compose; then
+        echo "❌ docker compose up failed." >&2
+        echo "💾 Previous compose saved at: ${COMPOSE_BACKUP}" >&2
+        echo "   To roll back manually: cp '${COMPOSE_BACKUP}' '${COMPOSE_FILE}' && docker compose -f '${COMPOSE_FILE}' up -d" >&2
+        exit 1
+    fi
 
     echo "⏳ Waiting for services to become healthy..."
 
@@ -479,9 +548,12 @@ if [[ "$confirm" == [yY] || "$confirm" == [yY][eE][sS] ]]; then
       done
       echo -e "\n🔧 You can check logs using: docker logs <service-name>"
       echo "💡 Or inspect health details: docker inspect <service-name>"
+      echo "💾 Previous compose saved at: ${COMPOSE_BACKUP}"
+      echo "   To roll back manually: cp '${COMPOSE_BACKUP}' '${COMPOSE_FILE}' && docker compose -f '${COMPOSE_FILE}' up -d"
       exit 1
     else
         echo "finish update"
+        echo "💾 Previous compose saved at: ${COMPOSE_BACKUP}"
     fi
 else
     echo "update canceled"
