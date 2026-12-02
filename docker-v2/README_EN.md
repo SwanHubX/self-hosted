@@ -71,24 +71,6 @@ cd self-hosted/docker-v2
   ./check.sh ./swanlab
   ```
 
-### 2.3 Service Topology and Directory Layout
-
-```text
- :8000 ──► gateway (Traefik 3.6)
-                ├── /api        ──► swanlab-server (×2) ──► PostgreSQL / Redis / MinIO
-                ├── /api/auth   ──► swanlab-auth   (×2)
-                ├── /           ──► swanlab-next   (×2) ──► swanlab-cloud (×1)
-                └── /api/house  ──► swanlab-house  (×2)
-                                         │ HTTP metrics
-                                         ▼
-                                gateway:8080/vector (internal load balancing + /ping probe)
-                                   ├──► vector-1 (data/vector-1/)
-                                   └──► vector-N (data/vector-N/)   # N = VECTOR_REPLICAS, default 1
-                                         │
-                                         ▼
-                                    ClickHouse
-```
-
 **Run directory layout (`swanlab/`):**
 
 ```text
@@ -131,15 +113,15 @@ cd self-hosted/docker-v2
 These variables are defined in `.env` in the run directory. Changes take effect after running `docker compose up -d`.
 Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see [5. Daily Operations and Scaling](#5-daily-operations-and-scaling).
 
-| Variable               | Default       | Description                                                                                                  |
-| ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------------ |
-| `SWANLAB_VERSION`      | `3.6.4`       | Application image version (updated with every release)                                                       |
-| `EXPOSE_PORT`          | `8000`        | Gateway port                                                                                                 |
-| `DATA_PATH`            | `./data`      | Data directory                                                                                               |
-| `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                         |
-| `SERVER_REPLICAS` etc. | `<number>`    | Replica count for each SwanLab service                                                                       |
-| `VECTOR_REPLICAS`      | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing)      |
-| `DOCKER_SOCKET_PATH`   | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                                   |
+| Variable               | Default       | Description                                                                                             |
+| ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------- |
+| `SWANLAB_VERSION`      | `3.6.4`       | Application image version (updated with every release)                                                  |
+| `EXPOSE_PORT`          | `8000`        | Gateway port                                                                                            |
+| `DATA_PATH`            | `./data`      | Data directory                                                                                          |
+| `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                    |
+| `SERVER_REPLICAS` etc. | `<number>`    | Replica count for each SwanLab service                                                                  |
+| `VECTOR_REPLICAS`      | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing) |
+| `DOCKER_SOCKET_PATH`   | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                              |
 
 ### 4.2 External Database Services (PostgreSQL / Redis / ClickHouse / S3)
 
