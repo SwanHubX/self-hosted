@@ -20,10 +20,10 @@ images_legacy=(
   "repo.swanlab.cn/self-hosted/fluent-bit:3.1"
   "repo.swanlab.cn/self-hosted/minio/minio:RELEASE.2025-02-28T09-55-16Z"
   "repo.swanlab.cn/self-hosted/minio/mc:RELEASE.2025-04-08T15-39-49Z"
-  "repo.swanlab.cn/self-hosted/swanlab-server:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-house:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-cloud:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-next:v3.6.4"
+  "repo.swanlab.cn/self-hosted/swanlab-server:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-house:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-cloud:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-next:v3.7.0"
 )
 
 # docker-v2 架构镜像
@@ -36,11 +36,11 @@ images_v2=(
   "repo.swanlab.cn/self-hosted/clickhouse-server:24.3"
   "repo.swanlab.cn/self-hosted/minio/minio:RELEASE.2025-09-07T16-13-09Z"
   "repo.swanlab.cn/self-hosted/minio/mc:RELEASE.2025-08-13T08-35-41Z"
-  "repo.swanlab.cn/self-hosted/swanlab-server:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-auth:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-house:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-cloud:v3.6.4"
-  "repo.swanlab.cn/self-hosted/swanlab-next:v3.6.4"
+  "repo.swanlab.cn/self-hosted/swanlab-server:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-auth:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-house:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-cloud:v3.7.0"
+  "repo.swanlab.cn/self-hosted/swanlab-next:v3.7.0"
 )
 
 V2=0

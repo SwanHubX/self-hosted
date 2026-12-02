@@ -131,7 +131,7 @@ Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see 
 
 | Variable               | Default       | Description                                                                                             |
 | ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------- |
-| `SWANLAB_VERSION`      | `3.6.4`       | Application image version (updated with every release)                                                  |
+| `SWANLAB_VERSION`      | `3.7.0`       | Application image version (updated with every release)                                                  |
 | `EXPOSE_PORT`          | `8000`        | Gateway port                                                                                            |
 | `DATA_PATH`            | `./data`      | Data directory                                                                                          |
 | `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                    |
@@ -205,7 +205,7 @@ An upgrade causes a brief service interruption. Run it in a maintenance window a
 # 2. Run the upgrade (backs up the configuration, waits for Vector to finish sending buffered metrics, and runs database migrations; VECTOR_REPLICAS is unchanged)
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # intranet mode (skip pulls)
-./upgrade.sh ./swanlab --version 3.6.4 # target version
+./upgrade.sh ./swanlab --version 3.7.0 # target version
 
 # 3. Roll back manually if needed (restores configuration and image versions, leaves the database untouched)
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<timestamp>/
