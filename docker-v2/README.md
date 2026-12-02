@@ -33,7 +33,7 @@
 | **Docker Engine**  | `>= 20.10`       | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                     |
 | **Docker Compose** | **`>= v2.24`**   | 必需；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级 |
 | **配置要求**       | **`≥ 4 核 8GB`** | 最低建议配置；高负载或大量并发实验时建议提高 CPU 与内存                                                        |
-| **磁盘可用空间**   | **`>= 50 GiB`**  | 数据分区；默认 1 个 Vector 实例需 40 GiB 缓冲，每增加 1 个实例多 40 GiB                                        |
+| **磁盘可用空间**   | **`>= 50 GiB`**  | 数据分区；默认 1 个 Vector 实例需 40 GiB 缓冲（4 × 10 GiB），每增加 1 个实例多 40 GiB；缓冲大小可用 `VECTOR_BUFFER_MAX_SIZE` 调整 |
 | **网络端口**       | 默认 `8000`      | Web 网关入口，可通过 `-p` 自定义                                                                               |
 
 ---
@@ -190,7 +190,7 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 
   - 扩容：新实例带独立缓冲目录启动，网关自动纳入负载均衡
   - 缩容：脚本会先暂停 House、等待 Vector 把缓冲的指标发送完，再删除多余实例的容器，`data/vector-N` 目录保留，不会丢指标
-  - 默认每个实例约占 40 GiB 缓冲（4 × 10 GiB），可通过 `VECTOR_BUFFER_MAX_SIZE` 调整单个 sink 的上限；调整前请确认数据分区余量
+  - 默认每个实例约占 40 GiB 缓冲（4 × 10 GiB），可用 `VECTOR_BUFFER_MAX_SIZE` 调整单 sink 上限；扩容前请确认磁盘空间充足（`install.sh` / `check.sh` / `upgrade.sh` 会按当前配置检查）
 
 ---
 

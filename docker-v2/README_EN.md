@@ -33,7 +33,7 @@
 | **Docker Engine**   | `>= 20.10`             | Install with [`../scripts/install-docker.sh`](../scripts/install-docker.sh)                                                   |
 | **Docker Compose**  | **`>= v2.24`**         | Required; upgrade with your package manager or [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) |
 | **Resources**       | **`>= 4 vCPU / 8 GB`** | Minimum; increase CPU and memory for high load or many concurrent experiments                                                 |
-| **Free disk space** | **`>= 50 GiB`**        | Data partition; each Vector instance needs 40 GiB for its buffer, plus 40 GiB for every additional instance                   |
+| **Free disk space** | **`>= 50 GiB`**        | Data partition; by default each Vector instance needs 40 GiB for its buffer (4 × 10 GiB), plus 40 GiB per additional instance; tune with `VECTOR_BUFFER_MAX_SIZE` |
 | **Network port**    | `8000` by default      | Web entry point; customize with `-p`                                                                                          |
 
 ---
@@ -190,7 +190,7 @@ SwanLab's infrastructure services can run as local containers, external instance
 
   - Adding instances: new instances start with their own buffer directory and are added to the gateway load balancer automatically
   - Removing instances: the script pauses House, waits for Vector to finish sending buffered metrics, then removes the extra containers; `data/vector-N` directories are kept and no metrics are lost
-  - Each instance uses about 40 GiB for buffering by default (4 × 10 GiB); `VECTOR_BUFFER_MAX_SIZE` adjusts the limit per sink. Check free disk space before changing the count
+  - Each instance uses about 40 GiB for buffering by default (4 × 10 GiB), adjustable via `VECTOR_BUFFER_MAX_SIZE`; make sure there is enough free disk space before scaling up (`install.sh`, `check.sh`, and `upgrade.sh` check against the configured size)
 
 ---
 

@@ -13,7 +13,7 @@
 # 配置来源：.env.example 是模板，.env 才是生效配置。install.sh 读取一份 .env 作为输入，
 #           生成最终配置到运行目录的 .env；使用 docker-v2/.env 安装时会自动移入运行目录，
 #           避免同时维护两份 .env；运行期只读取运行目录的 .env（docker compose 自动加载）
-# 流程：环境检查 → 读取 .env 输入 → 收集配置 → 预检配置与镜像 → 写入运行目录并移入 .env → 启动并等待就绪
+# 流程：环境检查 → 读取 .env 输入 → 收集配置 → 校验配置与镜像 → 写入运行目录 → 启动并等待就绪 → 移入 .env
 set -o pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -73,12 +73,16 @@ elif [ "$RUN_ENV_EXISTS" -eq 1 ]; then
 else
   ENV_FILE="$ENV_TEMPLATE"
 fi
-if [ "$SEED_FROM_ENV" -eq 1 ] && [ -f "${SCRIPT_DIR}/.env" ] \
-  && [ "$ENV_FILE" -ef "${SCRIPT_DIR}/.env" ] && ! [ "$ENV_FILE" -ef "$ENV_TEMPLATE" ]; then
-  if [ "$RUN_ENV_EXISTS" -eq 0 ] || ! [ "$ENV_FILE" -ef "${RUN_DIR}/.env" ]; then
-    ENV_SHOULD_MOVE=1
-  fi
+
+# 只有直接读取 docker-v2/.env（没有用 -e 指定）时，安装成功后才把它移入运行目录，避免同时保留两份配置
+if [ "$SEED_FROM_ENV" -eq 1 ] && [ -z "$ENV_INPUT" ] \
+  && [ "$ENV_FILE" -ef "${SCRIPT_DIR}/.env" ] \
+  && ! [ "$ENV_FILE" -ef "${RUN_DIR}/.env" ]; then
+  ENV_SHOULD_MOVE=1
 fi
+ENV_INPUT_NOTE=""
+[ "$ENV_SHOULD_MOVE" -eq 1 ] && ENV_INPUT_NOTE="，安装成功后原件移入本文件"
+
 if [ "$SEED_FROM_ENV" -eq 1 ]; then
   SKIP_INPUT=1
   if [ "$ENV_SHOULD_MOVE" -eq 1 ]; then
@@ -93,16 +97,15 @@ fi
 seed_get() { env_get "$1" "$ENV_FILE"; }
 seed_or() { local v; v=$(seed_get "$1"); printf '%s' "${v:-$2}"; }
 
-# Docker socket 路径：.env 显式指定时优先使用，留空时自动探测
+# Docker socket 路径：.env 中填写了可用路径就使用，留空或路径无效时自动探测
 SEED_SOCKET=$(seed_get DOCKER_SOCKET_PATH)
-if [ -n "$SEED_SOCKET" ]; then
+if [ -n "$SEED_SOCKET" ] && [ -S "$SEED_SOCKET" ]; then
   SOCKET_PATH="$SEED_SOCKET"
-  if [ ! -S "$SOCKET_PATH" ]; then
-    log_warn "未找到指定的 Docker socket（${SOCKET_PATH}），网关可能无法发现服务容器"
-  else
-    log_ok "Docker socket（来自配置）: ${SOCKET_PATH}"
-  fi
+  log_ok "Docker socket（来自 .env）: ${SOCKET_PATH}"
 else
+  if [ -n "$SEED_SOCKET" ]; then
+    log_warn "配置中的 Docker socket 路径不可用（${SEED_SOCKET}），改为自动探测"
+  fi
   resolve_docker_socket_path
   SOCKET_PATH="${DOCKER_SOCKET_PATH}"
 fi
@@ -312,7 +315,7 @@ trap "rm -rf '${STAGE_DIR}'" EXIT
 
 STAGE_ENV="${STAGE_DIR}/.env"
 {
-  echo "# 由 install.sh 生成于 $(date '+%Y-%m-%d %H:%M:%S')（输入: ${ENV_FILE}）"
+  echo "# 由 install.sh 生成于 $(date '+%Y-%m-%d %H:%M:%S')（输入: ${ENV_FILE}${ENV_INPUT_NOTE}）"
   awk 'NR==1 && /^# 由 install\.sh 生成于 / { next } { print }' "$ENV_FILE"
 } > "$STAGE_ENV"
 # 输入文件缺少的键用模板补齐（手工精简的 .env 也能安装）
@@ -368,15 +371,13 @@ render_vector_compose "${STAGE_DIR}/docker-compose.vector.yaml" \
 
 # ---- 6. 配置校验 ----
 validate_env "$STAGE_ENV" || die "配置校验未通过，请修正 ${ENV_FILE} 后重试"
-(cd "$STAGE_DIR" && docker compose config --quiet) \
-  || die "Compose 配置检查失败，请检查 ${ENV_FILE} 与 docker-compose.yaml"
-log_ok "Compose 配置检查通过"
+render_check "$STAGE_DIR" "${ENV_FILE}"
 
 # ---- 7. 拉取镜像 ----
 pull_images "${STAGE_DIR}" "${OFFLINE}" \
   || die "镜像不可用。离线环境请先使用 scripts/pull-images.sh --v2 --save 打包，在目标机 docker load 后加 -o 重试"
 
-# ---- 8. 写入运行目录并移入 .env ----
+# ---- 8. 写入运行目录 ----
 log_info "生成运行目录配置 ${RUN_DIR}/.env（来源: ${ENV_FILE}）"
 mkdir -p "${RUN_DIR}"
 chmod 600 "$STAGE_ENV"
@@ -388,19 +389,23 @@ rm -rf "${RUN_DIR}/config"
 cp -r "${SCRIPT_DIR}/config" "${RUN_DIR}/config"
 rm -rf "$STAGE_DIR"
 trap - EXIT
-
-ENV_MOVED=0
-if [ "$ENV_SHOULD_MOVE" -eq 1 ] && [ -f "$ENV_FILE" ] && ! [ "$ENV_FILE" -ef "${RUN_DIR}/.env" ]; then
-  rm -f "$ENV_FILE"
-  ENV_MOVED=1
-  log_ok "已将 ${ENV_FILE} 移入 ${RUN_DIR}/.env（原位置不再保留，后续请直接修改 ${RUN_DIR}/.env）"
-fi
 log_ok "已生成配置文件到 ${RUN_DIR}（Vector 实例数: ${VECTOR_REPLICAS}）"
 
 # ---- 9. 启动服务 ----
 log_info "正在启动服务..."
 (cd "${RUN_DIR}" && docker compose up -d) || die "服务启动失败（docker compose up -d）"
 wait_services_healthy "${RUN_DIR}" || exit 1
+
+# 服务正常后再删除安装时使用的 .env 文件
+ENV_MOVED=0
+if [ "$ENV_SHOULD_MOVE" -eq 1 ] && [ -f "$ENV_FILE" ] && ! [ "$ENV_FILE" -ef "${RUN_DIR}/.env" ]; then
+  if rm -f "$ENV_FILE"; then
+    ENV_MOVED=1
+    log_ok "已将 ${ENV_FILE} 移入 ${RUN_DIR}/.env（原位置不再保留，后续请直接修改 ${RUN_DIR}/.env）"
+  else
+    log_warn "未能删除 ${ENV_FILE}，请自行删除，避免同时保留两份配置"
+  fi
+fi
 
 # ---- 10. 完成提示 ----
 echo "${green}${bold}"
@@ -427,7 +432,7 @@ echo "   - 调整 Vector 实例数: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vect
 echo "   - 升级版本: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}"
 echo "   - 状态检查: ${SCRIPT_DIR}/check.sh ${RUN_DIR}"
 echo "   - 旧版迁移: ${SCRIPT_DIR}/migrate.sh <旧版运行目录>"
-echo "💡 Vector 默认运行 1 个实例；扩缩容请使用 configure.sh --vector <N>，请勿使用 --scale"
+echo "💡 Vector 当前运行 ${VECTOR_REPLICAS} 个实例；扩缩容请使用 configure.sh --vector <N>，请勿使用 --scale"
 if [ "$CH_EXTERNAL" -eq 0 ]; then
   echo "🗒️  本机 ClickHouse 系统日志已默认关闭（崩溃日志保留 7 天）"
 fi

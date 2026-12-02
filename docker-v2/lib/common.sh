@@ -679,11 +679,12 @@ apply_system_log_ttl() {
   fi
 }
 
-# 检查 Compose 配置
+# 检查 Compose 配置能否正确解析
+# 用法: render_check <目录> [提示中显示的配置文件，默认 <目录>/.env]
 render_check() {
-  local run_dir="$1"
+  local run_dir="$1" source="${2:-${1%/}/.env}"
   (cd "$run_dir" && docker compose config --quiet) \
-    || die "Compose 配置检查失败，请检查 ${run_dir}/.env 与 docker-compose.yaml"
+    || die "Compose 配置检查失败，请检查 ${source} 与 docker-compose.yaml"
   log_ok "Compose 配置检查通过"
 }
 
