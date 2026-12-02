@@ -131,7 +131,7 @@ cd self-hosted/docker-v2
 
 | 变量名               | 默认值   | 说明                                                                    |
 | :------------------- | :------- | :---------------------------------------------------------------------- |
-| `SWANLAB_VERSION`    | `3.6.4`  | 业务镜像版本号（随每次发版同步）                                        |
+| `SWANLAB_VERSION`    | `3.7.0`  | 业务镜像版本号（随每次发版同步）                                        |
 | `EXPOSE_PORT`        | `8000`   | 网关暴露端口                                                            |
 | `DATA_PATH`          | `./data` | 数据目录路径                                                            |
 | `PUBLIC_HOST`        | 空       | 对外访问域名（如 `https://swanlab.example.com`）                        |
@@ -205,7 +205,7 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 # 2. 执行升级（备份配置、等待 Vector 把缓冲的指标发送完、执行数据库迁移；VECTOR_REPLICAS 沿用升级前的值）
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # 离线模式
-./upgrade.sh ./swanlab --version 3.6.4 # 指定目标版本
+./upgrade.sh ./swanlab --version 3.7.0 # 指定目标版本
 
 # 3. 手动回滚（恢复配置与镜像版本，不改动数据库）
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<时间戳>/

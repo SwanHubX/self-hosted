@@ -115,7 +115,11 @@ cd docker
 
 ## 🌟 Release Notes
 
-> 🤔 **How to upgrade from an old version**:After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.6.4`
+> 🤔 **How to upgrade from an old version**:After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.7.0`
+
+**v3.7.0 (2026.12.02)**
+
+<!-- TODO: add release notes -->
 
 **v3.6.4 (2026.11.18)**
 
@@ -262,6 +266,7 @@ The table below lists the compatible [`swanlab`](https://github.com/SwanHubX/Swa
 
 | Self-hosted Version | Supported SDK Versions                    |
 | ------------------- | ----------------------------------------- |
+| v3.7.0              | v0.7.6 ~ v0.10.6                          |
 | v3.6.4              | v0.7.6 ~ v0.10.6                          |
 | v3.6.0              | v0.7.6 ~ v0.10.5                          |
 | v3.5.0              | v0.7.6 ~ v0.10.4                          |

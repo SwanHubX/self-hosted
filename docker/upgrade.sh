@@ -164,8 +164,8 @@ update_service_version() {
 
 # apply all target versions to the compose file
 apply_target_versions() {
-    update_self_hosted_version "3.6.4"
-    update_version "3.6.4"
+    update_self_hosted_version "3.7.0"
+    update_version "3.7.0"
     update_service_version "fluent-bit" "3.1"
     update_service_version "traefik" "3.1"
 }
