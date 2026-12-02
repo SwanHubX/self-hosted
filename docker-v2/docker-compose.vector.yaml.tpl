@@ -9,7 +9,7 @@ x-vector: &vector
       max-size: 50m
       max-file: "3"
   image: repo.swanlab.cn/public/vector:0.61.0-debian
-  # 0.57 起默认关闭配置内环境变量插值，启动前渲染 ${CLICKHOUSE_*} 占位符
+  # 0.57 起默认关闭配置内环境变量插值，启动前渲染环境变量占位符
   entrypoint: ["/bin/bash", "/etc/vector/render.sh"]
   stop_grace_period: 60s
   depends_on:
@@ -22,6 +22,7 @@ x-vector: &vector
     CLICKHOUSE_USER: ${CLICKHOUSE_USER:-swanlab}
     CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
     CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-app}
+    VECTOR_BUFFER_MAX_SIZE: ${VECTOR_BUFFER_MAX_SIZE:-10737418240}
   labels:
     - "traefik.enable=true"
     - "traefik.http.routers.swanlab-vector.rule=Path(`/vector`) || PathPrefix(`/vector/`)"

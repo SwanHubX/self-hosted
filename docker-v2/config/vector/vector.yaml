@@ -1,6 +1,6 @@
 # Vector 共享配置；每个实例必须独占自己的 data_dir 挂载目录
 # 数据流：接收 HTTP 指标，按类型分流至 scalar、media、histogram、log 表并写入 ClickHouse
-# ClickHouse 连接参数保留 ${} 占位符，由启动时 render.sh 渲染为实际值（0.57 起默认关闭配置内插值）
+# 环境变量保留 ${} 占位符，由启动时 render.sh 渲染为实际值（0.57 起默认关闭配置内插值）
 
 data_dir: "/var/lib/vector"
 
@@ -88,8 +88,8 @@ sinks:
       timeout_secs: 5
     buffer:
       type: disk
-      # 磁盘缓冲上限 10GiB
-      max_size: 10737418240
+      # 单个 sink 的磁盘缓冲上限，默认 10 GiB，可通过 VECTOR_BUFFER_MAX_SIZE 调整（字节）
+      max_size: ${VECTOR_BUFFER_MAX_SIZE}
       when_full: block
 
   clickhouse_media:
@@ -108,7 +108,7 @@ sinks:
       timeout_secs: 5
     buffer:
       type: disk
-      max_size: 10737418240
+      max_size: ${VECTOR_BUFFER_MAX_SIZE}
       when_full: block
 
   clickhouse_histogram:
@@ -127,7 +127,7 @@ sinks:
       timeout_secs: 5
     buffer:
       type: disk
-      max_size: 10737418240
+      max_size: ${VECTOR_BUFFER_MAX_SIZE}
       when_full: block
 
   clickhouse_log:
@@ -146,7 +146,7 @@ sinks:
       timeout_secs: 5
     buffer:
       type: disk
-      max_size: 10737418240
+      max_size: ${VECTOR_BUFFER_MAX_SIZE}
       when_full: block
 
   # Prometheus 抓取端点（9090，容器内监听；需要暴露时在 compose 增加端口映射）

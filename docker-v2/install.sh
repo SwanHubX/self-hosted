@@ -189,6 +189,8 @@ COMPOSE_PROFILES=${PROFILE_LIST}
 # ---- 业务副本数（单机资源紧张可调为 1）----
 # Vector 实例数（请通过 configure.sh --vector N 调整，勿使用 --scale）
 VECTOR_REPLICAS=1
+# Vector 单个 ClickHouse sink 的磁盘缓冲上限（字节），默认 10 GiB；每个实例有 4 个 sink
+VECTOR_BUFFER_MAX_SIZE=${VECTOR_BUFFER_MAX_SIZE:-10737418240}
 SERVER_REPLICAS=2
 AUTH_REPLICAS=2
 HOUSE_REPLICAS=2

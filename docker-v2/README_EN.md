@@ -121,6 +121,7 @@ Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see 
 | `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                    |
 | `SERVER_REPLICAS` etc. | `<number>`    | Replica count for each SwanLab service                                                                  |
 | `VECTOR_REPLICAS`      | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing) |
+| `VECTOR_BUFFER_MAX_SIZE` | `10737418240` | Disk buffer limit per ClickHouse sink in bytes (10 GiB by default; each instance has 4 sinks)         |
 | `DOCKER_SOCKET_PATH`   | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                              |
 
 ### 4.2 External Database Services (PostgreSQL / Redis / ClickHouse / S3)
@@ -173,7 +174,7 @@ SwanLab's infrastructure services can run as local containers, external instance
 
   - Adding instances: new instances start with their own buffer directory and are added to the gateway load balancer automatically
   - Removing instances: the script pauses House, waits for Vector to finish sending buffered metrics, then removes the extra containers; `data/vector-N` directories are kept and no metrics are lost
-  - Each instance uses about 40 GiB for buffering (4 × 10 GiB); check free disk space before changing the count
+  - Each instance uses about 40 GiB for buffering by default (4 × 10 GiB); `VECTOR_BUFFER_MAX_SIZE` adjusts the limit per sink. Check free disk space before changing the count
 
 ---
 

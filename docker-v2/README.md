@@ -121,6 +121,7 @@ cd self-hosted/docker-v2
 | `PUBLIC_HOST`        | 空       | 对外访问域名（如 `https://swanlab.example.com`）                        |
 | `SERVER_REPLICAS` 等 | <number> | SwanLab 业务服务副本数                                                  |
 | `VECTOR_REPLICAS`    | `1`      | Vector 实例数（每个实例独占缓冲目录，改后需用 `configure.sh` 重新渲染） |
+| `VECTOR_BUFFER_MAX_SIZE` | `10737418240` | 单个 ClickHouse sink 的磁盘缓冲上限（字节，默认 10 GiB；每个实例有 4 个 sink） |
 | `DOCKER_SOCKET_PATH` | 自动探测 | Docker Socket 路径（自动适配标准 Docker / Rootless / OrbStack）         |
 
 ### 4.2 外接数据库服务（PostgreSQL / Redis / ClickHouse / S3）
@@ -173,7 +174,7 @@ SwanLab 依赖的基础设施服务支持本机容器或外接实例的任意组
 
   - 扩容：新实例带独立缓冲目录启动，网关自动纳入负载均衡
   - 缩容：脚本会先暂停 House、等待 Vector 把缓冲的指标发送完，再删除多余实例的容器，`data/vector-N` 目录保留，不会丢指标
-  - 每个实例约占 40 GiB 缓冲（4 × 10 GiB），调整前请确认数据分区余量
+  - 默认每个实例约占 40 GiB 缓冲（4 × 10 GiB），可通过 `VECTOR_BUFFER_MAX_SIZE` 调整单个 sink 的上限；调整前请确认数据分区余量
 
 ---
 

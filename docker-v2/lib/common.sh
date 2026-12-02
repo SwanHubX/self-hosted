@@ -204,6 +204,13 @@ validate_env() {
     esac
   fi
 
+  # Vector 单个 sink 的磁盘缓冲上限（字节，缺省 10 GiB）
+  v=$(env_get VECTOR_BUFFER_MAX_SIZE "$envfile")
+  if [ -n "$v" ] && [[ ! "$v" =~ ^[1-9][0-9]*$ ]]; then
+    log_err "VECTOR_BUFFER_MAX_SIZE 必须为正整数，单位为字节（当前: '${v}'）"
+    errors=$((errors + 1))
+  fi
+
   v=$(env_get DATABASE_URL "$envfile")
   if profile_enabled "$profiles" postgres; then
     [ -n "$v" ] && log_warn "PostgreSQL 为本机部署，但同时填写了 DATABASE_URL（将连接外部实例，本机容器不会被使用）"
