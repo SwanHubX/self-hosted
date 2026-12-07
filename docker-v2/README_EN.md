@@ -28,13 +28,13 @@
 
 ## 1. Requirements
 
-| Item                | Requirement            | Notes                                                                                                                         |
-| ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Docker Engine**   | `>= 20.10`             | Install with [`../scripts/install-docker.sh`](../scripts/install-docker.sh)                                                   |
-| **Docker Compose**  | **`>= v2.24`**         | Required; upgrade with your package manager or [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) |
-| **Resources**       | **`>= 4 vCPU / 8 GB`** | Minimum; increase CPU and memory for high load or many concurrent experiments                                                 |
+| Item                | Requirement            | Notes                                                                                                                                                             |
+| ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Docker Engine**   | `>= 20.10`             | Install with [`../scripts/install-docker.sh`](../scripts/install-docker.sh)                                                                                       |
+| **Docker Compose**  | **`>= v2.24`**         | Required; upgrade with your package manager or [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh)                                     |
+| **Resources**       | **`>= 4 vCPU / 8 GB`** | Minimum; increase CPU and memory for high load or many concurrent experiments                                                                                     |
 | **Free disk space** | **`>= 50 GiB`**        | Data partition; by default each Vector instance needs 40 GiB for its buffer (4 × 10 GiB), plus 40 GiB per additional instance; tune with `VECTOR_BUFFER_MAX_SIZE` |
-| **Network port**    | `8000` by default      | Web entry point; customize with `-p`                                                                                          |
+| **Network port**    | `8000` by default      | Web entry point; customize with `-p`                                                                                                                              |
 
 ---
 
@@ -55,14 +55,14 @@ cd self-hosted/docker-v2
 
 **Parameters:**
 
-| Parameter         | Default     | Description                                                                                                    |
-| ----------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
-| `[run directory]` | `./swanlab` | First positional argument; stores the generated `.env`, `docker-compose.yaml` and `docker-compose.vector.yaml` |
-| `-d <path>`       | `./data`    | Data directory (relative to the run directory, or absolute)                                                    |
-| `-p <port>`       | `8000`      | Gateway port                                                                                                   |
-| `-s`              | off         | Skip prompts and deploy all data services locally                                                              |
+| Parameter               | Default     | Description                                                                                                    |
+| ----------------------- | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `[run directory]`       | `./swanlab` | First positional argument; stores the generated `.env`, `docker-compose.yaml` and `docker-compose.vector.yaml` |
+| `-d <path>`             | `./data`    | Data directory (relative to the run directory, or absolute)                                                    |
+| `-p <port>`             | `8000`      | Gateway port                                                                                                   |
+| `-s`                    | off         | Skip prompts and deploy all data services locally                                                              |
 | `-e, --env-file <file>` | auto        | Use a custom `.env` file; defaults to `docker-v2/.env` if present, otherwise `.env.example`                    |
-| `-o, --offline`   | off         | Intranet mode: skip `pull` and verify that all required images are available locally                           |
+| `-o, --offline`         | off         | Intranet mode: skip `pull` and verify that all required images are available locally                           |
 
 ### 2.2 Verify and Access
 
@@ -129,16 +129,16 @@ cd self-hosted/docker-v2
 These variables live in `.env` inside the run directory and take effect after `docker compose up -d`. They can also be set before installing (see [2.3 Customize Config Before Installing](#23-customize-config-before-installing)).
 Exception: `VECTOR_REPLICAS` requires re-rendering the Vector service file; see [5. Daily Operations and Scaling](#5-daily-operations-and-scaling).
 
-| Variable               | Default       | Description                                                                                             |
-| ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------- |
-| `SWANLAB_VERSION`      | `3.6.4`       | Application image version (updated with every release)                                                  |
-| `EXPOSE_PORT`          | `8000`        | Gateway port                                                                                            |
-| `DATA_PATH`            | `./data`      | Data directory                                                                                          |
-| `PUBLIC_HOST`          | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                    |
-| `SERVER_REPLICAS` etc. | `<number>`    | Replica count for each SwanLab service                                                                  |
-| `VECTOR_REPLICAS`      | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing) |
-| `VECTOR_BUFFER_MAX_SIZE` | `10737418240` | Disk buffer limit per ClickHouse sink in bytes (10 GiB by default; each instance has 4 sinks)         |
-| `DOCKER_SOCKET_PATH`   | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                              |
+| Variable                 | Default       | Description                                                                                             |
+| ------------------------ | ------------- | ------------------------------------------------------------------------------------------------------- |
+| `SWANLAB_VERSION`        | `3.7.0`       | Application image version (updated with every release)                                                  |
+| `EXPOSE_PORT`            | `8000`        | Gateway port                                                                                            |
+| `DATA_PATH`              | `./data`      | Data directory                                                                                          |
+| `PUBLIC_HOST`            | empty         | Public hostname (e.g. `https://swanlab.example.com`)                                                    |
+| `SERVER_REPLICAS` etc.   | `<number>`    | Replica count for each SwanLab service                                                                  |
+| `VECTOR_REPLICAS`        | `1`           | Vector instance count (each has its own buffer directory; re-render with `configure.sh` after changing) |
+| `VECTOR_BUFFER_MAX_SIZE` | `10737418240` | Disk buffer limit per ClickHouse sink in bytes (10 GiB by default; each instance has 4 sinks)           |
+| `DOCKER_SOCKET_PATH`     | auto-detected | Docker socket path (standard Docker / Rootless / OrbStack)                                              |
 
 ### 4.2 External Database Services (PostgreSQL / Redis / ClickHouse / S3)
 
@@ -205,7 +205,7 @@ An upgrade causes a brief service interruption. Run it in a maintenance window a
 # 2. Run the upgrade (backs up the configuration, waits for Vector to finish sending buffered metrics, and runs database migrations; VECTOR_REPLICAS is unchanged)
 ./upgrade.sh ./swanlab
 ./upgrade.sh ./swanlab -o              # intranet mode (skip pulls)
-./upgrade.sh ./swanlab --version 3.6.4 # target version
+./upgrade.sh ./swanlab --version 3.7.0 # target version
 
 # 3. Roll back manually if needed (restores configuration and image versions, leaves the database untouched)
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<timestamp>/
