@@ -28,13 +28,13 @@
 
 ## 1. 环境要求
 
-| 项目               | 要求             | 说明                                                                                                           |
-| :----------------- | :--------------- | :------------------------------------------------------------------------------------------------------------- |
-| **Docker Engine**  | `>= 20.10`       | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                     |
-| **Docker Compose** | **`>= v2.24`**   | 必需；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级 |
-| **配置要求**       | **`≥ 4 核 8GB`** | 最低建议配置；高负载或大量并发实验时建议提高 CPU 与内存                                                        |
+| 项目               | 要求             | 说明                                                                                                                              |
+| :----------------- | :--------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| **Docker Engine**  | `>= 20.10`       | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                                        |
+| **Docker Compose** | **`>= v2.24`**   | 必需；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级                    |
+| **配置要求**       | **`≥ 4 核 8GB`** | 最低建议配置；高负载或大量并发实验时建议提高 CPU 与内存                                                                           |
 | **磁盘可用空间**   | **`>= 50 GiB`**  | 数据分区；默认 1 个 Vector 实例需 40 GiB 缓冲（4 × 10 GiB），每增加 1 个实例多 40 GiB；缓冲大小可用 `VECTOR_BUFFER_MAX_SIZE` 调整 |
-| **网络端口**       | 默认 `8000`      | Web 网关入口，可通过 `-p` 自定义                                                                               |
+| **网络端口**       | 默认 `8000`      | Web 网关入口，可通过 `-p` 自定义                                                                                                  |
 
 ---
 
@@ -55,14 +55,14 @@ cd self-hosted/docker-v2
 
 **参数说明：**
 
-| 参数            | 默认值      | 说明                                                                                     |
-| :-------------- | :---------- | :--------------------------------------------------------------------------------------- |
-| `[运行目录]`    | `./swanlab` | 第一个位置参数，存放生成的 `.env`、`docker-compose.yaml` 与 `docker-compose.vector.yaml` |
-| `-d <路径>`     | `./data`    | 数据持久化目录（相对运行目录或绝对路径）                                                 |
-| `-p <端口>`     | `8000`      | 网关暴露端口                                                                             |
-| `-s`            | 关闭        | 跳过交互，数据服务全部本机部署                                                           |
-| `-e, --env-file <文件>` | 自动识别 | 指定配置用的 `.env` 文件；不指定时有 `docker-v2/.env` 就用它，否则用 `.env.example` |
-| `-o, --offline` | 关闭        | 离线模式：跳过 `pull`，仅校验本地镜像                                                    |
+| 参数                    | 默认值      | 说明                                                                                     |
+| :---------------------- | :---------- | :--------------------------------------------------------------------------------------- |
+| `[运行目录]`            | `./swanlab` | 第一个位置参数，存放生成的 `.env`、`docker-compose.yaml` 与 `docker-compose.vector.yaml` |
+| `-d <路径>`             | `./data`    | 数据持久化目录（相对运行目录或绝对路径）                                                 |
+| `-p <端口>`             | `8000`      | 网关暴露端口                                                                             |
+| `-s`                    | 关闭        | 跳过交互，数据服务全部本机部署                                                           |
+| `-e, --env-file <文件>` | 自动识别    | 指定配置用的 `.env` 文件；不指定时有 `docker-v2/.env` 就用它，否则用 `.env.example`      |
+| `-o, --offline`         | 关闭        | 离线模式：跳过 `pull`，仅校验本地镜像                                                    |
 
 ### 2.2 验证与访问
 
@@ -129,16 +129,16 @@ cd self-hosted/docker-v2
 配置位于运行目录的 `.env` 中，修改后执行 `docker compose up -d` 生效；也可以在安装前先改好再安装（见 [2.3 安装前修改默认配置](#23-安装前修改默认配置)）。
 例外：`VECTOR_REPLICAS` 需要先渲染 Vector 服务文件，请按 [5. 日常运维与扩缩容](#5-日常运维与扩缩容) 操作。
 
-| 变量名               | 默认值   | 说明                                                                    |
-| :------------------- | :------- | :---------------------------------------------------------------------- |
-| `SWANLAB_VERSION`    | `3.7.0`  | 业务镜像版本号（随每次发版同步）                                        |
-| `EXPOSE_PORT`        | `8000`   | 网关暴露端口                                                            |
-| `DATA_PATH`          | `./data` | 数据目录路径                                                            |
-| `PUBLIC_HOST`        | 空       | 对外访问域名（如 `https://swanlab.example.com`）                        |
-| `SERVER_REPLICAS` 等 | <number> | SwanLab 业务服务副本数                                                  |
-| `VECTOR_REPLICAS`    | `1`      | Vector 实例数（每个实例独占缓冲目录，改后需用 `configure.sh` 重新渲染） |
+| 变量名                   | 默认值        | 说明                                                                           |
+| :----------------------- | :------------ | :----------------------------------------------------------------------------- |
+| `SWANLAB_VERSION`        | `3.7.0`       | 业务镜像版本号（随每次发版同步）                                               |
+| `EXPOSE_PORT`            | `8000`        | 网关暴露端口                                                                   |
+| `DATA_PATH`              | `./data`      | 数据目录路径                                                                   |
+| `PUBLIC_HOST`            | 空            | 对外访问域名（如 `https://swanlab.example.com`）                               |
+| `SERVER_REPLICAS` 等     | <number>      | SwanLab 业务服务副本数                                                         |
+| `VECTOR_REPLICAS`        | `1`           | Vector 实例数（每个实例独占缓冲目录，改后需用 `configure.sh` 重新渲染）        |
 | `VECTOR_BUFFER_MAX_SIZE` | `10737418240` | 单个 ClickHouse sink 的磁盘缓冲上限（字节，默认 10 GiB；每个实例有 4 个 sink） |
-| `DOCKER_SOCKET_PATH` | 自动探测 | Docker Socket 路径（自动适配标准 Docker / Rootless / OrbStack）         |
+| `DOCKER_SOCKET_PATH`     | 自动探测      | Docker Socket 路径（自动适配标准 Docker / Rootless / OrbStack）                |
 
 ### 4.2 外接数据库服务（PostgreSQL / Redis / ClickHouse / S3）
 

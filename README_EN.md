@@ -119,7 +119,9 @@ cd docker
 
 **v3.7.0 (2026.12.02)**
 
-<!-- TODO: add release notes -->
+- 🖥️ The training page now has three tabs — Table, Chart, and Details — so you can switch between them as needed
+- 🗂️ You can now add charts to the dashboard from the Browse Metrics directory
+- 📊 Fixed several chart zoom sync issues
 
 **v3.6.4 (2026.11.18)**
 

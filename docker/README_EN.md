@@ -57,9 +57,9 @@ If your intranet uses a private Harbor registry instead of `docker load`:
 
 To access experiments remotely, open the following port:
 
-| Port | Configurable | Description                                                                                           |
-| ---- | ------------ | ----------------------------------------------------------------------------------------------------- |
-| 8000 | Yes          | Gateway port for external requests. For public deployments, consider using `80`.                      |
+| Port | Configurable | Description                                                                      |
+| ---- | ------------ | -------------------------------------------------------------------------------- |
+| 8000 | Yes          | Gateway port for external requests. For public deployments, consider using `80`. |
 
 ### Configuration Options
 
