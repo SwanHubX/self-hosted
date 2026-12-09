@@ -40,7 +40,7 @@ done
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 
-require_compose_v224
+require_compose_v5
 [ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 
@@ -300,7 +300,7 @@ wait_vector_buffers_drained "$TARGET_DIR" \
   || die "旧缓冲数据尚未发送完成，请检查 ClickHouse 后重试升级"
 
 log_info "正在启动全部服务..."
-(cd "${TARGET_DIR}" && docker compose up -d) \
+compose_up "${TARGET_DIR}" \
   || die "服务启动失败。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 wait_services_healthy "${TARGET_DIR}" || {
   log_err "部分服务未能就绪。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"

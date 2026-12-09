@@ -72,7 +72,7 @@ fi
 echo "${bold}===== SwanLab Self-Hosted 旧版迁移（docker → docker-v2）=====${reset}"
 
 require_docker
-require_compose_v224
+require_compose_v5
 resolve_docker_socket_path
 SOCKET_PATH="${DOCKER_SOCKET_PATH}"
 
@@ -434,7 +434,7 @@ verify_local_images "$DEST_DIR" \
 
 # ---------------- 16. 启动服务并校验 ----------------
 log_info "正在启动 docker-v2 服务..."
-(cd "$DEST_DIR" && docker compose up -d) || { log_err "服务启动失败"; rollback_hint; exit 1; }
+compose_up "$DEST_DIR" || { log_err "服务启动失败"; rollback_hint; exit 1; }
 wait_services_healthy "$DEST_DIR" || { log_err "部分服务未能就绪"; rollback_hint; exit 1; }
 verify_migrated_redis "$DEST_DIR" "$LEGACY_REDIS_DBSIZE" \
   || { log_err "Redis 数据校验失败"; rollback_hint; exit 1; }

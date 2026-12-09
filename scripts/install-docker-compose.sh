@@ -1,5 +1,7 @@
-if ! docker compose version &>/dev/null;  then
-    echo "🧐 ${yellow}Docker Compose not found, start installation...${reset}"
+compose_ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
+compose_major=${compose_ver%%.*}
+if [ -z "$compose_ver" ] || [ "${compose_major:-0}" -lt 5 ]; then
+    echo "🧐 ${yellow}Docker Compose is missing or older than 5.0, starting installation...${reset}"
 
     if [[ "$(uname -s)" == "Linux" ]]; then
         if [ -f /etc/os-release ]; then

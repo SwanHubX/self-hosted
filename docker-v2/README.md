@@ -31,7 +31,7 @@
 | 项目               | 要求             | 说明                                                                                                                              |
 | :----------------- | :--------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
 | **Docker Engine**  | `>= 20.10`       | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                                        |
-| **Docker Compose** | **`>= v2.24`**   | 必需；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级                    |
+| **Docker Compose** | **`>= v5.0`**    | 必需；`include` 合并同名 service 需 Compose 5.0+，低版本会报 `conflicts with imported resource`；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级 |
 | **配置要求**       | **`≥ 4 核 8GB`** | 最低建议配置；高负载或大量并发实验时建议提高 CPU 与内存                                                                           |
 | **磁盘可用空间**   | **`>= 50 GiB`**  | 数据分区；默认 1 个 Vector 实例需 40 GiB 缓冲（4 × 10 GiB），每增加 1 个实例多 40 GiB；缓冲大小可用 `VECTOR_BUFFER_MAX_SIZE` 调整 |
 | **网络端口**       | 默认 `8000`      | Web 网关入口，可通过 `-p` 自定义                                                                                                  |

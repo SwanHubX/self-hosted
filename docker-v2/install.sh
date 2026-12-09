@@ -46,7 +46,7 @@ echo "${bold}===== SwanLab Self-Hosted（docker-v2）安装 =====${reset}"
 
 # ---- 1. 环境检查 ----
 require_docker
-require_compose_v224
+require_compose_v5
 # 检查项目名占用情况
 require_project_name_free "${RUN_DIR}"
 
@@ -393,7 +393,7 @@ log_ok "已生成配置文件到 ${RUN_DIR}（Vector 实例数: ${VECTOR_REPLICA
 
 # ---- 9. 启动服务 ----
 log_info "正在启动服务..."
-(cd "${RUN_DIR}" && docker compose up -d) || die "服务启动失败（docker compose up -d）"
+compose_up "${RUN_DIR}" || die "服务启动失败（docker compose up -d）"
 wait_services_healthy "${RUN_DIR}" || exit 1
 
 # 服务正常后再删除安装时使用的 .env 文件
