@@ -300,7 +300,7 @@ wait_vector_buffers_drained "$TARGET_DIR" \
   || die "旧缓冲数据尚未发送完成，请检查 ClickHouse 后重试升级"
 
 log_info "正在启动全部服务..."
-(cd "${TARGET_DIR}" && docker compose up -d) \
+compose_up "${TARGET_DIR}" \
   || die "服务启动失败。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"
 wait_services_healthy "${TARGET_DIR}" || {
   log_err "部分服务未能就绪。如需回滚，可执行: ./upgrade.sh ${TARGET_DIR} --rollback ${BACKUP_DIR}"

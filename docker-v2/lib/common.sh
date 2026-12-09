@@ -442,8 +442,43 @@ render_vector_compose() {
       # shellcheck disable=SC2016
       printf '      - ${DATA_PATH:-./data}/vector-%s:/var/lib/vector\n' "$i"
     done
-    # 等待全部 Vector 实例就绪后再启动 House
+    # 一次性门禁：Traefik 靠 docker provider 异步发现容器（默认 ~2s 节流），
+    # 而 House 启动即探测 http://gateway:8080/vector，路由未发布时会拿到 404 并直接 panic 退出。
+    # 先确认经网关可访问 /vector 再放行 House，把竞态变成确定性等待。
+    cat <<'GATE'
+
+  vector-route-ready:
+    image: repo.swanlab.cn/public/traefik:3.6
+    networks:
+      - swanlab-net
+    restart: "no"
+    logging:
+      options:
+        max-size: 10m
+        max-file: "1"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        i=0
+        while [ $$i -lt 90 ]; do
+          if wget -q -O- --timeout=2 http://gateway:8080/vector/ping 2>/dev/null | grep -q pong; then
+            echo "vector route ready after $${i}s"
+            exit 0
+          fi
+          i=$$((i + 1))
+          sleep 1
+        done
+        echo "vector route via gateway not ready after 90s" >&2
+        exit 1
+    depends_on:
+      gateway:
+        condition: service_healthy
+      vector-1:
+        condition: service_healthy
+GATE
+    # 等待全部 Vector 实例就绪、且 /vector 路由发布完成后，再启动 House
     printf '\n  swanlab-house:\n    depends_on:\n'
+    printf '      vector-route-ready:\n        condition: service_completed_successfully\n'
     for ((i = 1; i <= n; i++)); do
       printf '      vector-%s:\n        condition: service_healthy\n' "$i"
     done
@@ -745,6 +780,28 @@ compose_services_for_profiles() {
   case ",$profiles," in *,clickhouse,*) svcs="$svcs clickhouse" ;; esac
   case ",$profiles," in *,minio,*) svcs="$svcs minio" ;; esac
   echo "$svcs"
+}
+
+# 启动服务，失败时重试
+# 依赖就绪存在启动竞态（典型：Traefik 通过 docker provider 异步发布 /vector 路由，默认 ~2s 节流），
+# 首次 up 可能因依赖容器短暂 unhealthy 而中断，重试即可收敛。
+# 用法: compose_up <运行目录> [docker compose up -d 的额外参数...]
+compose_up() {
+  local run_dir="$1"
+  shift
+  local attempts="${COMPOSE_UP_ATTEMPTS:-3}" delay="${COMPOSE_UP_RETRY_DELAY:-10}"
+  local i=1 rc=0
+  while :; do
+    rc=0
+    (cd "$run_dir" && docker compose up -d "$@") || rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    if [ "$i" -ge "$attempts" ]; then
+      return "$rc"
+    fi
+    log_warn "docker compose up 失败（第 ${i}/${attempts} 次，退出码 ${rc}），${delay}s 后重试..."
+    sleep "$delay"
+    i=$((i + 1))
+  done
 }
 
 # 等待各服务容器就绪

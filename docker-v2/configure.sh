@@ -360,10 +360,10 @@ if [[ -z "$ANS_UP" || "$ANS_UP" =~ ^[Yy]$ ]]; then
     fi
   fi
   if [ "$SCALE_DOWN" -eq 1 ]; then
-    (cd "${TARGET_DIR}" && docker compose up -d --remove-orphans) \
+    compose_up "${TARGET_DIR}" --remove-orphans \
       || die "服务启动失败，新配置已写入 ${ENV_FILE}，排查后可手动执行 docker compose up -d"
   else
-    (cd "${TARGET_DIR}" && docker compose up -d) \
+    compose_up "${TARGET_DIR}" \
       || die "服务启动失败，新配置已写入 ${ENV_FILE}，排查后可手动执行 docker compose up -d"
   fi
   # 停止并移除已切换为外部实例的本机数据容器

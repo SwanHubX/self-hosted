@@ -331,6 +331,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+      # 启动阶段依赖 gateway/vector 等就绪，避免瞬时失败被判定为 unhealthy
+      start_period: 30s
 
   swanlab-cloud:
     <<: *common

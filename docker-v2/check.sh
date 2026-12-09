@@ -160,7 +160,8 @@ else
   for id in $ids; do
     name=$(docker inspect --format '{{.Name}}' "$id" 2>/dev/null | sed 's#^/##')
     svc=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null)
-    case "$svc" in gateway-plugins|minio-init|server-migrate) continue ;; esac   # 一次性初始化任务
+    # 一次性初始化任务，不参与健康状态判定
+    case "$svc" in gateway-plugins|minio-init|server-migrate|vector-route-ready) continue ;; esac
     state=$(docker inspect --format '{{.State.Status}}' "$id" 2>/dev/null)
     health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null)
     case "$state":$health in
