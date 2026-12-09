@@ -40,7 +40,7 @@ done
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 
-require_compose_v224
+require_compose_v5
 [ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 

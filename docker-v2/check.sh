@@ -39,9 +39,9 @@ if command -v docker >/dev/null 2>&1; then
   fi
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
   if compose_version_ok; then
-    pass_ "docker compose ${ver} >= 2.24"
+    pass_ "docker compose ${ver} >= 5.0"
   else
-    fail_ "docker compose ${ver:-不可用}，需要 >= 2.24"
+    fail_ "docker compose ${ver:-不可用}，需要 >= 5.0（include 合并同名 service）"
   fi
 else
   fail_ "未安装 Docker"

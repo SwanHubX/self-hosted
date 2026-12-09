@@ -46,7 +46,7 @@ echo "${bold}===== SwanLab Self-Hosted（docker-v2）安装 =====${reset}"
 
 # ---- 1. 环境检查 ----
 require_docker
-require_compose_v224
+require_compose_v5
 # 检查项目名占用情况
 require_project_name_free "${RUN_DIR}"
 

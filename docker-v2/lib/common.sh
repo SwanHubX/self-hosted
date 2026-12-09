@@ -77,23 +77,21 @@ require_docker() {
   fi
 }
 
-# 检查 docker compose 版本（要求 >= 2.24）
+# 检查 docker compose 版本（要求 >= 5.0，include 合并同名 service）
 compose_version_ok() {
-  local ver major minor
+  local ver major
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
   [ -n "$ver" ] || return 2
   major=$(echo "$ver" | cut -d. -f1)
-  minor=$(echo "$ver" | cut -d. -f2)
   major=${major:-0}
-  minor=${minor:-0}
-  [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 24 ]; }
+  [ "$major" -ge 5 ]
 }
 
-require_compose_v224() {
+require_compose_v5() {
   local ver
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
   if ! compose_version_ok; then
-    die "需要 docker compose >= v2.24（当前: ${ver:-不可用}）"
+    die "需要 docker compose >= v5.0（当前: ${ver:-不可用}）"
   fi
   log_ok "docker compose 版本满足要求（${ver}）"
 }

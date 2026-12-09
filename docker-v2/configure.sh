@@ -73,7 +73,7 @@ fi
 
 # 变更操作需要 Docker 服务运行
 require_docker
-require_compose_v224
+require_compose_v5
 
 # 变更前备份 .env
 BACKUP_DIR="${TARGET_DIR}/backups/pre-configure-$(date +%Y%m%d%H%M%S)"

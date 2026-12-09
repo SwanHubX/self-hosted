@@ -72,7 +72,7 @@ fi
 echo "${bold}===== SwanLab Self-Hosted 旧版迁移（docker → docker-v2）=====${reset}"
 
 require_docker
-require_compose_v224
+require_compose_v5
 resolve_docker_socket_path
 SOCKET_PATH="${DOCKER_SOCKET_PATH}"
 

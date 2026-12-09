@@ -6,7 +6,7 @@
 #   - 业务服务：server、auth、house、next、cloud 支持多副本伸缩
 #   - server-migrate：一次性数据库迁移服务，在 server 服务启动前串行执行数据库变更
 # 自定义扩展（如覆盖镜像）请写入 docker-compose.override.yaml；本文件由模板维护，升级时会被覆盖
-# 前置要求：docker compose >= 2.24
+# 前置要求：docker compose >= 5.0
 
 include:
   # Vector 实例（vector-1..vector-N），由 install.sh / upgrade.sh / configure.sh 渲染
