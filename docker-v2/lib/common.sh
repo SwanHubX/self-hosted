@@ -26,6 +26,8 @@ die()      { log_err "$@"; exit 1; }
 VECTOR_DISK_PER_INSTANCE_GIB=40
 VECTOR_DISK_MIN_FREE_GIB=10
 VECTOR_BUFFER_DEFAULT_BYTES=10737418240
+# Vector 0.61 的磁盘缓冲最少容纳 2 个 128 MiB 数据文件及 32 字节 ledger
+VECTOR_BUFFER_MIN_BYTES=268435488
 
 # 计算单个 Vector 实例的磁盘缓冲需求（GiB，按 VECTOR_BUFFER_MAX_SIZE × 4 向上取整）
 vector_disk_per_instance_gib() {
@@ -193,6 +195,65 @@ validate_s3_bucket() {
     || die "${label}不合法: ${name}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）"
 }
 
+is_valid_port() {
+  local port="$1"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+}
+
+# 主机名或 IP；带端口的 URL authority 使用 is_valid_host_port
+is_valid_host() {
+  local host="$1" inner
+  [ -n "$host" ] || return 1
+  case "$host" in
+    \[*\])
+      inner=${host#[}; inner=${inner%]}
+      [[ "$inner" =~ ^[0-9A-Fa-f:.]+$ ]]
+      ;;
+    *)
+      [[ ! "$host" =~ [[:space:]/?#@:] ]]
+      ;;
+  esac
+}
+
+is_valid_host_port() {
+  local hostport="$1" host port
+  case "$hostport" in
+    \[*\]:*)
+      host=${hostport#[}; host=${host%%]*}
+      port=${hostport##*\]:}
+      [ -n "$host" ] && is_valid_port "$port"
+      ;;
+    \[*\])
+      host=${hostport#[}; host=${host%]}
+      [[ "$host" =~ ^[0-9A-Fa-f:.]+$ ]]
+      ;;
+    *:*)
+      host=${hostport%:*}
+      port=${hostport##*:}
+      is_valid_host "$host" && is_valid_port "$port"
+      ;;
+    *)
+      is_valid_host "$hostport"
+      ;;
+  esac
+}
+
+# 校验连接串协议及主机部分。kind: postgres / redis / http
+is_valid_service_url() {
+  local url="$1" kind="$2" rest authority hostport
+  [[ "$url" =~ [[:space:]] ]] && return 1
+  case "$kind" in
+    postgres) [[ "$url" == postgres://* || "$url" == postgresql://* ]] || return 1 ;;
+    redis) [[ "$url" == redis://* || "$url" == rediss://* ]] || return 1 ;;
+    http) [[ "$url" == http://* || "$url" == https://* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  rest=${url#*://}
+  authority=${rest%%[/?#]*}
+  hostport=${authority##*@}
+  [ -n "$hostport" ] && is_valid_host_port "$hostport"
+}
+
 # profile 列表（逗号分隔）是否包含指定项
 profile_enabled() {
   local list="$1" name="$2"
@@ -207,10 +268,22 @@ validate_env() {
   local profiles
   profiles=$(env_get COMPOSE_PROFILES "$envfile")
 
-  local errors=0 v
+  local errors=0 v port_key port_value bool_key bool_value
 
   # 检查版本号
   [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "SWANLAB_VERSION 不能为空，请参考 .env.example 填写"; errors=$((errors + 1)); }
+
+  v=$(env_get EXPOSE_PORT "$envfile")
+  if ! is_valid_port "$v"; then
+    log_err "EXPOSE_PORT 必须为 1 到 65535 的端口号（当前: '${v}'）"
+    errors=$((errors + 1))
+  fi
+
+  v=$(env_get PUBLIC_HOST "$envfile")
+  if [ -n "$v" ] && ! is_valid_service_url "$v" http; then
+    log_err "PUBLIC_HOST 必须是以 http:// 或 https:// 开头的有效地址"
+    errors=$((errors + 1))
+  fi
 
   # Vector 实例数（默认为 1）
   v=$(env_get VECTOR_REPLICAS "$envfile")
@@ -223,20 +296,38 @@ validate_env() {
 
   # Vector 单个 sink 的磁盘缓冲上限（字节，缺省 10 GiB）
   v=$(env_get VECTOR_BUFFER_MAX_SIZE "$envfile")
-  if [ -n "$v" ] && [[ ! "$v" =~ ^[1-9][0-9]*$ ]]; then
-    log_err "VECTOR_BUFFER_MAX_SIZE 必须为正整数，单位为字节（当前: '${v}'）"
-    errors=$((errors + 1))
+  if [ -n "$v" ]; then
+    if [[ ! "$v" =~ ^[0-9]+$ ]]; then
+      log_err "VECTOR_BUFFER_MAX_SIZE 必须为整数，单位为字节（当前: '${v}'）"
+      errors=$((errors + 1))
+    elif ! awk -v size="$v" -v min="$VECTOR_BUFFER_MIN_BYTES" 'BEGIN { exit !(size >= min) }'; then
+      log_err "VECTOR_BUFFER_MAX_SIZE 不得小于 ${VECTOR_BUFFER_MIN_BYTES} 字节（256 MiB + 32 字节，当前: '${v}'）"
+      errors=$((errors + 1))
+    fi
   fi
 
   v=$(env_get DATABASE_URL "$envfile")
+  if [ -n "$v" ] && ! is_valid_service_url "$v" postgres; then
+    log_err "DATABASE_URL 格式无效，需使用 postgresql:// 或 postgres:// 连接串，并包含有效主机名"
+    errors=$((errors + 1))
+  fi
   if profile_enabled "$profiles" postgres; then
     [ -n "$v" ] && log_warn "PostgreSQL 为本机部署，但同时填写了 DATABASE_URL（将连接外部实例，本机容器不会被使用）"
     [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "本机 PostgreSQL 需要设置 POSTGRES_PASSWORD"; errors=$((errors + 1)); }
   else
     [ -z "$v" ] && { log_err "外接 PostgreSQL 时 DATABASE_URL 不能为空（或将 postgres 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
   fi
+  v=$(env_get DATABASE_URL_REPLICA "$envfile")
+  if [ -n "$v" ] && ! is_valid_service_url "$v" postgres; then
+    log_err "DATABASE_URL_REPLICA 格式无效，需使用 postgresql:// 或 postgres:// 连接串，并包含有效主机名"
+    errors=$((errors + 1))
+  fi
 
   v=$(env_get REDIS_URL "$envfile")
+  if [ -n "$v" ] && ! is_valid_service_url "$v" redis; then
+    log_err "REDIS_URL 格式无效，需使用 redis:// 或 rediss:// 连接串，并包含有效主机名"
+    errors=$((errors + 1))
+  fi
   if profile_enabled "$profiles" redis; then
     [ -n "$v" ] && log_warn "Redis 为本机部署，但同时填写了 REDIS_URL（将连接外部实例，本机容器不会被使用）"
   else
@@ -244,9 +335,17 @@ validate_env() {
   fi
 
   v=$(env_get CLICKHOUSE_HOST "$envfile")
+  if [ -n "$v" ] && ! is_valid_host "$v"; then
+    log_err "CLICKHOUSE_HOST 只能填写主机名或 IP，不要包含协议、端口、路径或空白字符"
+    errors=$((errors + 1))
+  fi
   if profile_enabled "$profiles" clickhouse; then
     [ -n "$v" ] && log_warn "ClickHouse 为本机部署，但同时填写了 CLICKHOUSE_HOST（将连接外部实例，本机容器不会被使用）"
     [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "本机 ClickHouse 需要设置 CLICKHOUSE_PASSWORD"; errors=$((errors + 1)); }
+    if [ -n "$(env_get CLICKHOUSE_USER "$envfile")" ] && [ "$(env_get CLICKHOUSE_USER "$envfile")" != "swanlab" ]; then
+      log_err "ClickHouse 为本机部署时 CLICKHOUSE_USER 只能使用默认用户 swanlab；外接请设置 CLICKHOUSE_HOST"
+      errors=$((errors + 1))
+    fi
   else
     if [ -z "$v" ]; then
       log_err "外接 ClickHouse 时 CLICKHOUSE_HOST 不能为空（或将 clickhouse 加回 COMPOSE_PROFILES）"
@@ -255,17 +354,96 @@ validate_env() {
     [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_PASSWORD 不能为空"; errors=$((errors + 1)); }
     [ -z "$(env_get CLICKHOUSE_USER "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_USER 不能为空"; errors=$((errors + 1)); }
   fi
+  v=$(env_get CLICKHOUSE_DATABASE "$envfile")
+  if [ -n "$v" ] && [[ "$v" =~ [[:space:]] ]]; then
+    log_err "CLICKHOUSE_DATABASE 不能包含空白字符"
+    errors=$((errors + 1))
+  elif [ -z "$v" ] && ! profile_enabled "$profiles" clickhouse; then
+    log_err "外接 ClickHouse 时 CLICKHOUSE_DATABASE 不能为空"
+    errors=$((errors + 1))
+  fi
+  for port_key in CLICKHOUSE_HTTP_PORT CLICKHOUSE_TCP_PORT; do
+    port_value=$(env_get "$port_key" "$envfile")
+    if [ -n "$port_value" ]; then
+      if ! is_valid_port "$port_value"; then
+        log_err "${port_key} 必须为 1 到 65535 的端口号（当前: '${port_value}'）"
+        errors=$((errors + 1))
+      fi
+    elif ! profile_enabled "$profiles" clickhouse; then
+      log_err "外接 ClickHouse 时 ${port_key} 不能为空"
+      errors=$((errors + 1))
+    fi
+  done
 
-  local sst missing
+  local sst missing b
   sst=$(env_get SS_STORAGE_TYPE "$envfile")
+
+  # 以下字段在两种模式下都会写入容器，只要填写就校验格式；外接模式另外校验必填
+  for port_key in S3_PUBLIC_ENDPOINT S3_PRIVATE_ENDPOINT; do
+    port_value=$(env_get "$port_key" "$envfile")
+    if [ -n "$port_value" ] && ! is_valid_host "$port_value"; then
+      log_err "${port_key} 只能填写主机名或 IP，不要包含协议、端口、路径或空白字符"
+      errors=$((errors + 1))
+    fi
+  done
+  for port_key in S3_PUBLIC_REGION S3_PRIVATE_REGION; do
+    port_value=$(env_get "$port_key" "$envfile")
+    if [ -n "$port_value" ] && [[ "$port_value" =~ [[:space:]] ]]; then
+      log_err "${port_key} 不能包含空白字符"
+      errors=$((errors + 1))
+    fi
+  done
+  v=$(env_get S3_PUBLIC_DOMAIN "$envfile")
+  if [ -n "$v" ] && ! is_valid_service_url "$v" http; then
+    log_err "S3_PUBLIC_DOMAIN 必须是以 http:// 或 https:// 开头的有效访问地址"
+    errors=$((errors + 1))
+  fi
+  for port_key in S3_PUBLIC_PORT S3_PRIVATE_PORT; do
+    port_value=$(env_get "$port_key" "$envfile")
+    if [ -n "$port_value" ]; then
+      if ! is_valid_port "$port_value"; then
+        log_err "${port_key} 必须为 1 到 65535 的端口号（当前: '${port_value}'）"
+        errors=$((errors + 1))
+      fi
+    elif [ "$sst" = "remote" ]; then
+      log_err "外接对象存储时 ${port_key} 不能为空"
+      errors=$((errors + 1))
+    fi
+  done
+  for bool_key in S3_PUBLIC_USE_SSL S3_PRIVATE_USE_SSL S3_PUBLIC_PATH_STYLE S3_PRIVATE_PATH_STYLE; do
+    bool_value=$(env_get "$bool_key" "$envfile")
+    if [ -n "$bool_value" ]; then
+      case "$bool_value" in
+        true|false) ;;
+        *) log_err "${bool_key} 只能设置为 true 或 false（当前: '${bool_value}'）"; errors=$((errors + 1)) ;;
+      esac
+    elif [ "$sst" = "remote" ]; then
+      log_err "外接对象存储时 ${bool_key} 不能为空"
+      errors=$((errors + 1))
+    fi
+  done
+  for port_key in S3_PUBLIC_BUCKET S3_PRIVATE_BUCKET; do
+    port_value=$(env_get "$port_key" "$envfile")
+    if [ -n "$port_value" ] || [ "$sst" = "remote" ]; then
+      is_valid_s3_bucket "$port_value" \
+        || { log_err "${port_key} 不合法: ${port_value:-<空>}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）"; errors=$((errors + 1)); }
+    fi
+  done
+
   case "$sst" in
     local)
       profile_enabled "$profiles" minio || { log_err "SS_STORAGE_TYPE=local 需要 COMPOSE_PROFILES 包含 minio"; errors=$((errors + 1)); }
       [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "本机 MinIO 需要设置 MINIO_ROOT_PASSWORD"; errors=$((errors + 1)); }
+      if [ -n "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] || [ -n "$(env_get S3_PRIVATE_ENDPOINT "$envfile")" ] \
+        || [ -n "$(env_get S3_PUBLIC_REGION "$envfile")" ] || [ -n "$(env_get S3_PRIVATE_REGION "$envfile")" ] \
+        || [ -n "$(env_get S3_PUBLIC_DOMAIN "$envfile")" ] \
+        || [ -n "$(env_get S3_ACCESS_KEY "$envfile")" ] || [ -n "$(env_get S3_SECRET_KEY "$envfile")" ]; then
+        log_err "SS_STORAGE_TYPE=local 时不应填写外接 S3 的连接信息；外接请设置 SS_STORAGE_TYPE=remote"
+        errors=$((errors + 1))
+      fi
       ;;
     remote)
       profile_enabled "$profiles" minio && { log_err "SS_STORAGE_TYPE=remote 时请从 COMPOSE_PROFILES 移除 minio"; errors=$((errors + 1)); }
-      # 校验外接 S3 必需参数
       missing=""
       [ -z "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] && missing="${missing} S3_PUBLIC_ENDPOINT"
       [ -z "$(env_get S3_PRIVATE_ENDPOINT "$envfile")" ] && missing="${missing} S3_PRIVATE_ENDPOINT"
@@ -275,10 +453,6 @@ validate_env() {
       [ -z "$(env_get S3_ACCESS_KEY "$envfile")" ] && missing="${missing} S3_ACCESS_KEY"
       [ -z "$(env_get S3_SECRET_KEY "$envfile")" ] && missing="${missing} S3_SECRET_KEY"
       [ -n "$missing" ] && { log_err "外接对象存储缺少必要配置:${missing}（存储桶需提前创建）"; errors=$((errors + 1)); }
-      local b
-      for b in "$(env_get S3_PUBLIC_BUCKET "$envfile")" "$(env_get S3_PRIVATE_BUCKET "$envfile")"; do
-        is_valid_s3_bucket "$b" || { log_err "S3 桶名不合法: ${b:-<空>}"; errors=$((errors + 1)); }
-      done
       # 提示可能的默认配置残留
       if [ "$(env_get S3_PUBLIC_PORT "$envfile")" = "9000" ] && [ "$(env_get S3_PUBLIC_USE_SSL "$envfile")" = "false" ]; then
         log_warn "外接 S3 端口为 9000 且未启用 SSL，请确认与外部存储配置一致"

@@ -173,7 +173,7 @@ services:
     <<: *common
     image: repo.swanlab.cn/self-hosted/swanlab-server:v${SWANLAB_VERSION}
     deploy:
-      replicas: ${SERVER_REPLICAS:-2}
+      replicas: ${SERVER_REPLICAS:-1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -252,7 +252,7 @@ services:
     <<: *common
     image: repo.swanlab.cn/self-hosted/swanlab-auth:v${SWANLAB_VERSION}
     deploy:
-      replicas: ${AUTH_REPLICAS:-2}
+      replicas: ${AUTH_REPLICAS:-1}
     depends_on:
       redis:
         condition: service_healthy
@@ -282,7 +282,7 @@ services:
     <<: *common
     image: repo.swanlab.cn/self-hosted/swanlab-house:v${SWANLAB_VERSION}
     deploy:
-      replicas: ${HOUSE_REPLICAS:-2}
+      replicas: ${HOUSE_REPLICAS:-1}
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -350,7 +350,7 @@ services:
     <<: *common
     image: repo.swanlab.cn/self-hosted/swanlab-next:v${SWANLAB_VERSION}
     deploy:
-      replicas: ${NEXT_REPLICAS:-2}
+      replicas: ${NEXT_REPLICAS:-1}
     depends_on:
       # 等待后端依赖服务健康就绪后启动
       swanlab-server:

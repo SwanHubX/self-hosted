@@ -7,7 +7,7 @@
 #   ./install.sh -s                       # 免交互安装（全部本机部署）
 #   ./install.sh /opt/swanlab -d /data -p 80
 #   ./install.sh /opt/swanlab -o          # 离线安装
-#   cp .env.example .env && ./install.sh  # 按 docker-v2/.env 的值安装（自动识别，跳过交互）
+#   cp .env.example .env && ./install.sh  # 确认 docker-v2/.env 中的参数后安装
 #   ./install.sh -e /opt/my.env /opt/swanlab
 #
 # 配置来源：.env.example 是模板，.env 才是生效配置。install.sh 读取一份 .env 作为输入，
@@ -42,6 +42,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+SKIP_INPUT_REQUESTED="$SKIP_INPUT"
+if [ ! -t 0 ]; then
+  SKIP_INPUT=1
+fi
+
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）安装 =====${reset}"
 
 # ---- 1. 环境检查 ----
@@ -63,6 +68,7 @@ ENV_TEMPLATE="${SCRIPT_DIR}/.env.example"
 ENV_FILE=""
 SEED_FROM_ENV=0
 ENV_SHOULD_MOVE=0
+RESUME_CONFIRM=0
 if [ -n "$ENV_INPUT" ]; then
   [ -f "$ENV_INPUT" ] || die "指定的 .env 不存在: ${ENV_INPUT}"
   ENV_FILE="$ENV_INPUT"; SEED_FROM_ENV=1
@@ -84,11 +90,14 @@ ENV_INPUT_NOTE=""
 [ "$ENV_SHOULD_MOVE" -eq 1 ] && ENV_INPUT_NOTE="，安装成功后原件移入本文件"
 
 if [ "$SEED_FROM_ENV" -eq 1 ]; then
+  if [ "$SKIP_INPUT_REQUESTED" -eq 0 ] && [ -t 0 ]; then
+    RESUME_CONFIRM=1
+  fi
   SKIP_INPUT=1
   if [ "$ENV_SHOULD_MOVE" -eq 1 ]; then
-    log_info "配置输入: ${ENV_FILE}（按 .env 安装，跳过交互；安装时将移入 ${RUN_DIR}/.env）"
+    log_info "配置输入: ${ENV_FILE}（确认参数后安装；安装成功后将移入 ${RUN_DIR}/.env）"
   else
-    log_info "配置输入: ${ENV_FILE}（按 .env 安装，跳过交互；最终写入 ${RUN_DIR}/.env）"
+    log_info "配置输入: ${ENV_FILE}（确认参数后安装；最终写入 ${RUN_DIR}/.env）"
   fi
 else
   log_info "配置输入: ${ENV_FILE}（模板，无自定义 .env）"
@@ -113,42 +122,119 @@ fi
 # 命令行参数优先，其次 .env 输入，最后默认值
 [ "$DATA_PATH_SET" -eq 1 ] || DATA_PATH=$(seed_or DATA_PATH "./data")
 [ "$EXPOSE_PORT_SET" -eq 1 ] || EXPOSE_PORT=$(seed_or EXPOSE_PORT "8000")
+TEMPLATE_VERSION=$(env_get SWANLAB_VERSION "$ENV_TEMPLATE")
+SWANLAB_VERSION=$(seed_or SWANLAB_VERSION "$TEMPLATE_VERSION")
+PUBLIC_HOST=$(seed_or PUBLIC_HOST "")
+VECTOR_BUFFER_MAX_SIZE=$(seed_or VECTOR_BUFFER_MAX_SIZE "10737418240")
 # 去除路径末尾多余斜杠
 # shellcheck disable=SC2001
 DATA_PATH=$(echo "$DATA_PATH" | sed 's:/*$::')
 [ -n "$DATA_PATH" ] || DATA_PATH="./data"
 [ -n "$EXPOSE_PORT" ] || EXPOSE_PORT="8000"
+[ -n "$SWANLAB_VERSION" ] || die "配置中缺少 SWANLAB_VERSION（${ENV_FILE} 与 ${ENV_TEMPLATE} 均为空）"
+
+prompt_config_value() {
+  local label="$1" current="$2" display="$2" answer
+  [ -n "$display" ] || display="未设置"
+  read -r -p "${label} [${display}]: " answer
+  printf '%s' "${answer:-$current}"
+}
+
+print_config_summary() {
+  echo "   SWANLAB_VERSION: ${SWANLAB_VERSION}"
+  echo "   EXPOSE_PORT: ${EXPOSE_PORT}"
+  echo "   DATA_PATH: ${DATA_PATH}"
+  echo "   PUBLIC_HOST: ${PUBLIC_HOST:-<未设置>}"
+  echo "   VECTOR_BUFFER_MAX_SIZE: ${VECTOR_BUFFER_MAX_SIZE} 字节"
+
+  if [ "${1:-0}" -eq 1 ]; then
+    local key value
+    echo "   外接数据存储配置（来自 ${ENV_FILE}）:"
+    for key in \
+      DATABASE_URL DATABASE_URL_REPLICA REDIS_URL \
+      CLICKHOUSE_HOST CLICKHOUSE_HTTP_PORT CLICKHOUSE_TCP_PORT CLICKHOUSE_DATABASE CLICKHOUSE_USER CLICKHOUSE_PASSWORD \
+      SS_STORAGE_TYPE \
+      S3_PUBLIC_ENDPOINT S3_PUBLIC_REGION S3_PUBLIC_PORT S3_PUBLIC_USE_SSL S3_PUBLIC_PATH_STYLE S3_PUBLIC_BUCKET S3_PUBLIC_DOMAIN \
+      S3_PRIVATE_ENDPOINT S3_PRIVATE_REGION S3_PRIVATE_PORT S3_PRIVATE_USE_SSL S3_PRIVATE_PATH_STYLE S3_PRIVATE_BUCKET \
+      S3_ACCESS_KEY S3_SECRET_KEY; do
+      value=$(seed_get "$key")
+      case "$key" in
+        CLICKHOUSE_PASSWORD|S3_ACCESS_KEY|S3_SECRET_KEY)
+          [ -n "$value" ] && value="<已设置，已隐藏>" || value="<未设置>"
+          ;;
+        *)
+          if [ -n "$value" ]; then
+            value=$(printf '%s' "$value" | sed -E \
+              -e 's#(://[^:/@]+:)[^/@[:space:]]+@#\1***@#g' \
+              -e 's#(://)[^:/@[:space:]]+@#\1***@#g' \
+              -e 's#([?&]([Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt])=)[^&[:space:]]*#\1***#g')
+          else
+            value="<未设置>"
+          fi
+          ;;
+      esac
+      echo "     ${key}: ${value}"
+    done
+  fi
+}
 
 # ---- 3. 交互收集配置 ----
 PG_EXTERNAL=0; REDIS_EXTERNAL=0; CH_EXTERNAL=0; S3_EXTERNAL=0
+PREPARE_EXTERNAL=0
 
 if [ "$SKIP_INPUT" -eq 0 ]; then
-  read -r -p "1. 数据目录使用默认值 (${bold}${DATA_PATH}${reset}) ? (y/n): " USE_DEFAULT
-  if [[ -n "$USE_DEFAULT" && ! "$USE_DEFAULT" =~ ^[Yy]$ ]]; then
-    read -r -p "   输入自定义路径: " DATA_PATH
-  fi
+  echo "请设置安装参数，直接回车保留当前值。"
+  SWANLAB_VERSION=$(prompt_config_value "1. SwanLab 版本 SWANLAB_VERSION" "$SWANLAB_VERSION")
+  EXPOSE_PORT=$(prompt_config_value "2. 对外端口 EXPOSE_PORT" "$EXPOSE_PORT")
+  DATA_PATH=$(prompt_config_value "3. 数据目录 DATA_PATH" "$DATA_PATH")
+  PUBLIC_HOST=$(prompt_config_value "4. 对外访问域名 PUBLIC_HOST" "$PUBLIC_HOST")
+  echo "5. Vector 负责接收并缓冲实验指标，再批量写入 ClickHouse"
+  echo "以下是每个写入通道的磁盘缓冲上限，共 4 个写入通道，单位为字节"
+  VECTOR_BUFFER_MAX_SIZE=$(prompt_config_value "Vector 缓冲上限 VECTOR_BUFFER_MAX_SIZE（字节）" "$VECTOR_BUFFER_MAX_SIZE")
+
   # 去除路径末尾多余斜杠
   # shellcheck disable=SC2001
   DATA_PATH=$(echo "$DATA_PATH" | sed 's:/*$::')
   [ -n "$DATA_PATH" ] || DATA_PATH="./data"
-  echo "   数据目录: ${green}${DATA_PATH}${reset}"
-
-  read -r -p "2. 暴露端口使用默认值 (${bold}${EXPOSE_PORT}${reset}) ? (y/n): " USE_DEFAULT
-  if [[ -n "$USE_DEFAULT" && ! "$USE_DEFAULT" =~ ^[Yy]$ ]]; then
-    read -r -p "   输入自定义端口: " EXPOSE_PORT
-  fi
   [ -n "$EXPOSE_PORT" ] || EXPOSE_PORT="8000"
-  echo "   暴露端口: ${green}${EXPOSE_PORT}${reset}"
+  [ -n "$SWANLAB_VERSION" ] || die "SWANLAB_VERSION 不能为空"
+  case "$EXPOSE_PORT" in
+    ''|*[!0-9]*) die "EXPOSE_PORT 必须为 1 到 65535 的整数（当前: '${EXPOSE_PORT}'）" ;;
+  esac
+  [ "${#EXPOSE_PORT}" -le 5 ] && [ "$EXPOSE_PORT" -ge 1 ] && [ "$EXPOSE_PORT" -le 65535 ] \
+    || die "EXPOSE_PORT 必须为 1 到 65535 的整数（当前: '${EXPOSE_PORT}'）"
+  case "$VECTOR_BUFFER_MAX_SIZE" in
+    ''|*[!0-9]*) die "VECTOR_BUFFER_MAX_SIZE 必须为正整数，单位为字节（当前: '${VECTOR_BUFFER_MAX_SIZE}'）" ;;
+  esac
+  awk -v size="$VECTOR_BUFFER_MAX_SIZE" -v min="$VECTOR_BUFFER_MIN_BYTES" 'BEGIN { exit !(size >= min) }' \
+    || die "VECTOR_BUFFER_MAX_SIZE 不得小于 ${VECTOR_BUFFER_MIN_BYTES} 字节（256 MiB + 32 字节）"
 
-  echo "   请选择各数据服务的部署方式（直接回车默认本机容器）："
-  read -r -p "3. PostgreSQL 使用本机容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && PG_EXTERNAL=1
-  read -r -p "4. Redis      使用本机容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && REDIS_EXTERNAL=1
-  read -r -p "5. ClickHouse 使用本机容器? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && CH_EXTERNAL=1
-  read -r -p "6. 对象存储(S3) 使用本机 MinIO? (Y/n): " ANS; [[ "$ANS" =~ ^[Nn]$ ]] && S3_EXTERNAL=1
+  echo "   本次安装参数:"
+  print_config_summary
+  read -r -p "6. 是否需要外接数据库或对象存储? (y/N): " ANS
+  [[ "$ANS" =~ ^[Yy]$ ]] && PREPARE_EXTERNAL=1
 elif [ "$SEED_FROM_ENV" -eq 1 ]; then
+  if [ "$RESUME_CONFIRM" -eq 1 ]; then
+    log_info "检测到已有 .env，将先校验配置，再显示参数供确认"
+  fi
   log_info "数据服务形态按 ${ENV_FILE} 中的连接配置确定（本机 / 外接）"
 else
   log_info "免交互模式：数据服务默认全部本机部署"
+fi
+
+if [ "$PREPARE_EXTERNAL" -eq 1 ]; then
+  [ ! -e "${SCRIPT_DIR}/.env" ] || die "配置文件已存在: ${SCRIPT_DIR}/.env，请修改该文件后重新执行 install.sh"
+  cp "$ENV_TEMPLATE" "${SCRIPT_DIR}/.env" || die "创建 ${SCRIPT_DIR}/.env 失败"
+  chmod 600 "${SCRIPT_DIR}/.env"
+  env_apply SWANLAB_VERSION "$SWANLAB_VERSION" "${SCRIPT_DIR}/.env"
+  env_apply EXPOSE_PORT "$EXPOSE_PORT" "${SCRIPT_DIR}/.env"
+  env_apply DATA_PATH "$DATA_PATH" "${SCRIPT_DIR}/.env"
+  env_apply PUBLIC_HOST "$PUBLIC_HOST" "${SCRIPT_DIR}/.env"
+  env_apply VECTOR_BUFFER_MAX_SIZE "$VECTOR_BUFFER_MAX_SIZE" "${SCRIPT_DIR}/.env"
+  env_apply DOCKER_SOCKET_PATH "$SOCKET_PATH" "${SCRIPT_DIR}/.env"
+  log_ok "已生成配置文件 ${SCRIPT_DIR}/.env"
+  echo "请在 .env 中填写外接服务配置（DATABASE_URL、REDIS_URL、CLICKHOUSE_*、S3_*），保存后重新执行 ./install.sh。"
+  exit 0
 fi
 
 # ---- 3.5 磁盘空间检查 ----
@@ -157,8 +243,13 @@ case "$DATA_PATH" in
   *)  DISK_CHECK_PATH="${RUN_DIR}/${DATA_PATH}" ;;
 esac
 DISK_VECTOR=$(vector_replicas "$ENV_FILE")
-DISK_PER_VECTOR=$(vector_disk_per_instance_gib "$ENV_FILE")
-DISK_RECOMMENDED=$(vector_disk_recommended "$DISK_VECTOR" "$ENV_FILE")
+if [ "$SKIP_INPUT" -eq 0 ]; then
+  DISK_PER_VECTOR=$(awk -v b="$VECTOR_BUFFER_MAX_SIZE" 'BEGIN { g = int((b * 4 + 1073741823) / 1073741824); print (g < 1 ? 1 : g) }')
+  DISK_RECOMMENDED=$((DISK_VECTOR * DISK_PER_VECTOR + VECTOR_DISK_MIN_FREE_GIB))
+else
+  DISK_PER_VECTOR=$(vector_disk_per_instance_gib "$ENV_FILE")
+  DISK_RECOMMENDED=$(vector_disk_recommended "$DISK_VECTOR" "$ENV_FILE")
+fi
 if [ "$SKIP_INPUT" -eq 1 ]; then
   check_disk_space "$DISK_CHECK_PATH" "$DISK_RECOMMENDED" warn "$DISK_PER_VECTOR"
 else
@@ -300,9 +391,7 @@ fi
 [ "$CH_EXTERNAL" -eq 0 ] && [ -z "$CLICKHOUSE_PASSWORD" ] && CLICKHOUSE_PASSWORD=$(random_password)
 [ "$S3_EXTERNAL" -eq 0 ] && [ -z "$MINIO_ROOT_PASSWORD" ] && MINIO_ROOT_PASSWORD=$(random_password)
 
-# 版本：以 .env 为准，为空时回落到模板；落后于模板时提示
-TEMPLATE_VERSION=$(env_get SWANLAB_VERSION "$ENV_TEMPLATE")
-SWANLAB_VERSION=$(seed_or SWANLAB_VERSION "$TEMPLATE_VERSION")
+# 版本：以交互输入或 .env 为准，为空时回落到模板；落后于模板时提示
 [ -n "$SWANLAB_VERSION" ] || die "配置中缺少 SWANLAB_VERSION（${ENV_FILE} 与 ${ENV_TEMPLATE} 均为空）"
 if [ "$SEED_FROM_ENV" -eq 1 ] && [ -n "$TEMPLATE_VERSION" ] && [ "$SWANLAB_VERSION" != "$TEMPLATE_VERSION" ]; then
   log_warn "SWANLAB_VERSION=${SWANLAB_VERSION} 与当前模板版本 ${TEMPLATE_VERSION} 不同，本次按 .env 中的版本安装"
@@ -326,6 +415,8 @@ env_apply COMPOSE_PROJECT_NAME "swanlab" "$STAGE_ENV"
 env_apply SWANLAB_VERSION "$SWANLAB_VERSION" "$STAGE_ENV"
 env_apply EXPOSE_PORT "$EXPOSE_PORT" "$STAGE_ENV"
 env_apply DATA_PATH "$DATA_PATH" "$STAGE_ENV"
+env_apply PUBLIC_HOST "$PUBLIC_HOST" "$STAGE_ENV"
+env_apply VECTOR_BUFFER_MAX_SIZE "$VECTOR_BUFFER_MAX_SIZE" "$STAGE_ENV"
 env_apply DOCKER_SOCKET_PATH "$SOCKET_PATH" "$STAGE_ENV"
 env_apply COMPOSE_PROFILES "$PROFILE_LIST" "$STAGE_ENV"
 env_apply SS_STORAGE_TYPE "$SS_STORAGE_TYPE" "$STAGE_ENV"
@@ -372,6 +463,16 @@ render_vector_compose "${STAGE_DIR}/docker-compose.vector.yaml" \
 # ---- 6. 配置校验 ----
 validate_env "$STAGE_ENV" || die "配置校验未通过，请修正 ${ENV_FILE} 后重试"
 render_check "$STAGE_DIR" "${ENV_FILE}"
+
+if [ "$RESUME_CONFIRM" -eq 1 ]; then
+  echo "检测到已有 .env 配置，校验通过。请确认本次安装参数："
+  print_config_summary 1
+  read -r -p "以上配置确认无误并继续安装? (Y/n): " ANS
+  if [ -n "$ANS" ] && [[ ! "$ANS" =~ ^[Yy]$ ]]; then
+    log_info "已停止安装。修改 ${ENV_FILE} 后重新执行 install.sh 即可继续。"
+    exit 0
+  fi
+fi
 
 # ---- 7. 拉取镜像 ----
 pull_images "${STAGE_DIR}" "${OFFLINE}" \
