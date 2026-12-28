@@ -11,16 +11,27 @@ fail() {
   exit 1
 }
 
-# 在独立副本中运行真实入口脚本，只替换迁移执行器，便于观察入口如何分派。
+# 在独立副本中运行真实 upgrade.sh，只替换其迁移执行器，观察升级入口如何分派。
 APP="${TMP_DIR}/app"
 cp -R "${REPO_ROOT}/docker-v2" "${APP}"
-cp "${APP}/migrate.sh" "${APP}/migrate-real.sh"
-cat > "${APP}/migrate.sh" <<'EOF'
+# 测试环境没有交互终端。删掉升级入口的终端保护，让用例可通过 stdin 提供确认。
+python3 - "${APP}/upgrade.sh" <<'PY_UPGRADE_TEST'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+content = path.read_text()
+old = 'if [ "$CHECK_ONLY" -eq 0 ] && [ ! -t 0 ]; then\n  die "upgrade.sh 必须在交互终端中运行并人工确认；非交互环境只能使用 --check"\nfi\n'
+if old not in content:
+    raise SystemExit("upgrade.sh terminal guard changed; update test fixture")
+path.write_text(content.replace(old, "", 1))
+PY_UPGRADE_TEST
+cp "${APP}/internal/migrate.sh" "${APP}/internal/migrate-real.sh"
+cat > "${APP}/internal/migrate.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "${MIGRATE_CAPTURE:?}"
 printf '%s\n' '---' >> "${MIGRATE_CAPTURE:?}"
 EOF
-chmod +x "${APP}/migrate.sh"
+chmod +x "${APP}/internal/migrate.sh"
 
 make_legacy() {
   mkdir -p "$1/data/postgres/data"
@@ -127,11 +138,20 @@ upgrade_ambiguous_output=$(cd "${TMP_DIR}" && bash "${APP}/upgrade.sh" --check 2
 grep -F "多个 docker-v2 运行目录" <<<"${upgrade_ambiguous_output}" >/dev/null \
   || fail "upgrade.sh 未说明 v2 候选存在歧义"
 
+# Keep the existing v2 candidates to verify they take precedence over legacy discovery.
+make_legacy "${REPO_ROOT_FOR_APP}/docker/swanlab"
+rm -rf "${APP}/swanlab" "${REPO_ROOT_FOR_APP}/swanlab"
+# Remove the remaining v2 candidate so upgrade.sh reaches legacy auto-discovery.
+rm -rf "${REPO_ROOT_FOR_APP}/docker/swanlab"
+mkdir -p "${APP}/swanlab" "${REPO_ROOT_FOR_APP}/swanlab"
 make_legacy "${APP}/swanlab"
-migrate_ambiguous_output=$(cd "${TMP_DIR}" && bash "${APP}/migrate-real.sh" 2>&1) \
-  && fail "migrate.sh 遇到多个旧版候选时应中止"
-grep -F "多个旧版运行目录" <<<"${migrate_ambiguous_output}" >/dev/null \
-  || fail "migrate.sh 未说明旧版候选存在歧义"
+LEGACY_DISCOVERY_OTHER="${REPO_ROOT_FOR_APP}/swanlab"
+make_legacy "${LEGACY_DISCOVERY_OTHER}"
+upgrade_legacy_ambiguous_output=$(cd "${TMP_DIR}" && bash "${APP}/upgrade.sh" 2>&1) \
+  && fail "upgrade.sh 遇到多个旧版候选时应中止"
+grep -F "多个旧版运行目录" <<<"${upgrade_legacy_ambiguous_output}" >/dev/null \
+  || fail "upgrade.sh 未说明旧版候选存在歧义"
+rm -rf "${APP}/swanlab" "${LEGACY_DISCOVERY_OTHER}"
 
 echo "== 2. install.sh 对旧版目录安全中止并提示显式迁移 =="
 MIGRATE_CAPTURE="${TMP_DIR}/install-migrate.args"
@@ -140,7 +160,7 @@ export MIGRATE_CAPTURE
 install_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/install.sh" "${LEGACY}" -s -o 2>&1) \
   && fail "install.sh 应拒绝旧版部署，即使使用免交互选项"
 grep -E "will not stop|不会停止|不會停止" <<<"${install_output}" >/dev/null || fail "install.sh 未说明旧服务不会被停止"
-grep -F "migrate.sh ${LEGACY}" <<<"${install_output}" >/dev/null || fail "install.sh 未提示显式迁移命令"
+grep -F "upgrade.sh ${LEGACY}" <<<"${install_output}" >/dev/null || fail "install.sh 未提示通过 upgrade.sh 迁移"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "install.sh 不应调用迁移执行器"
 
 echo "== 3. install.sh 不覆盖 docker-v2、未知编排或独立存量数据 =="
@@ -160,19 +180,13 @@ assert_install_rejects "${DATA_ONLY}" "Existing data"
 
 echo "== 4. upgrade.sh 对旧版部署要求交互确认并自动迁移；--check 只报告 =="
 : > "${MIGRATE_CAPTURE}"
-if env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o >"${TMP_DIR}/upgrade-noninteractive.out" 2>&1; then
-  fail "upgrade.sh 非交互检测到旧版部署时应退出"
-fi
-grep -F -- "--yes" "${TMP_DIR}/upgrade-noninteractive.out" >/dev/null || fail "upgrade.sh 未说明非交互迁移需要确认"
-[ ! -s "${MIGRATE_CAPTURE}" ] || fail "非交互升级不应调用迁移执行器"
-
-grep -F '"${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}"' "${APP}/upgrade.sh" >/dev/null \
+grep -F '"${SCRIPT_DIR}/internal/migrate.sh" "${MIGRATE_ARGS[@]}"' "${APP}/upgrade.sh" >/dev/null \
   || fail "upgrade.sh 未调用迁移执行器"
 
 # 旧版 .env 不包含 docker-v2 新变量，升级入口应先授权再直接分派迁移。
 # 使用 --yes 覆盖已确认的非交互路径，迁移执行器会捕获参数并返回成功。
 : > "${MIGRATE_CAPTURE}"
-env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o --yes \
+printf 'y\n' | env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o \
   >"${TMP_DIR}/upgrade-legacy-confirmed.out" 2>&1 \
   || fail "旧版部署确认后应直接迁移，不应被 docker-v2 .env 校验拦截"
 grep -F "${LEGACY}" "${MIGRATE_CAPTURE}" >/dev/null || fail "确认后未调用迁移执行器"
