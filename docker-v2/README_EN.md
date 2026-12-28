@@ -1,6 +1,6 @@
 # SwanLab Docker v2 Deployment
 
-Use this guide to deploy and maintain SwanLab on a machine with Docker Compose installed. Run all commands from this directory.
+This guide covers installing, checking, configuring, and upgrading SwanLab on a Docker host. Run the commands below from `self-hosted/docker-v2`. The run directory stores the deployment files and defaults to `./swanlab`.
 
 ## Before you start
 
@@ -11,112 +11,129 @@ Use this guide to deploy and maintain SwanLab on a machine with Docker Compose i
 
 ## Install for the first time
 
-### 1. Interactive installation
+### Interactive installation
 
 ```bash
 cd self-hosted/docker-v2
 ./install.sh
 ```
 
-The script asks for the run directory, port, version, data directory, and external services. The default run directory is `./swanlab`.
+The installer asks for settings such as the run directory, port, version, data directory, and external services. After installation, open the address configured during setup.
 
-After installation, open the address configured during installation or check the run directory for the active port.
+### Installer arguments
 
-### 2. Install with an existing configuration
-
-```bash
-./install.sh /opt/swanlab --env-file /opt/swanlab.env
+```text
+./install.sh [RUN_DIRECTORY] [OPTIONS]
 ```
 
-You can also copy and edit the template first:
+| Argument | Usage |
+| --- | --- |
+| `RUN_DIRECTORY` | Optional positional argument for the directory that stores deployment files. Defaults to `./swanlab`. Use a new run directory. |
+| `-d DATA_PATH` | Sets the application data directory. Defaults to `./data`. Relative paths are resolved from the run directory. |
+| `-p PORT` | Sets the public access port. Defaults to `8000`. |
+| `-e FILE`, `--env-file FILE` | Reads initial settings from the specified `.env` file. The path is relative to the current working directory. |
+| `-s` | Skips interactive prompts and installs with the available configuration and defaults. Useful for automation when the configuration is ready. |
+| `-y`, `--yes` | Same as `-s`. Skips interactive prompts. |
+| `-o`, `--offline` | Installs using images already available on the host and skips online pulls. Load the required images on the target host first. |
+
+Examples:
 
 ```bash
-cp .env.example .env
-# Edit .env
-./install.sh /opt/swanlab -e .env
-```
+# Set the run directory, data path, and port
+./install.sh ./swanlab -d /data/swanlab -p 8000
 
-### 3. Offline installation
+# Install without prompts using an existing .env file
+./install.sh --env-file ./prepared.env --yes
 
-Prepare and load the target-version images on a machine with network access, then run:
-
-```bash
-./install.sh /opt/swanlab --offline
+# Install offline with images already loaded on the host
+./install.sh ./swanlab --offline
 ```
 
 ## Check the deployment
 
 ```bash
-./check.sh /opt/swanlab
-```
-
-You can omit the path when there is exactly one deployment in the standard locations:
-
-```bash
 ./check.sh
 ```
 
+Without a path, the script checks existing run directories in the standard locations `docker-v2/swanlab` and `docker/swanlab`. For a deployment elsewhere, pass its path:
+
+```bash
+./check.sh /opt/swanlab
+```
+
+`check.sh` accepts one optional positional argument, the run directory. Pass the actual path if the deployment is outside the standard locations. A warning does not necessarily mean the check failed. Problems are reported as failures.
+
 ## Change the deployment configuration
 
-### Show the current configuration
+### Configuration script arguments
 
-```bash
-./configure.sh /opt/swanlab --status
+```text
+./configure.sh [RUN_DIRECTORY] [OPTIONS]
 ```
 
-### Change the number of Vector instances
+| Argument | Usage |
+| --- | --- |
+| `RUN_DIRECTORY` | Optional positional argument for the deployment to change. If omitted, the script tries to find it automatically. Specify a path when multiple deployments are found. |
+| `--status` | Shows the current local or external mode for data services and the number of Vector instances. Does not change the deployment. |
+| `--vector N` | Sets the number of Vector instances to `N`, an integer. Do not use `docker compose --scale` for this. |
+
+Run the script without an option to enter the interactive configuration flow. Follow the prompts to choose how PostgreSQL, Redis, ClickHouse, and object storage are provided.
 
 ```bash
-./configure.sh /opt/swanlab --vector 2
-```
-
-### Switch to external services
-
-```bash
-./configure.sh /opt/swanlab
-```
-
-The script asks how PostgreSQL, Redis, ClickHouse, and object storage should be provided. It backs up `.env` before making changes and recreates affected services after confirmation.
-
-The run directory can be omitted when a single deployment can be found:
-
-```bash
+# Show the current configuration
 ./configure.sh --status
+
+# Set Vector to 2 instances in a specific run directory
+./configure.sh ./swanlab --vector 2
+
+# Open the interactive configuration flow
+./configure.sh ./swanlab
 ```
+
+Switching to external services updates connection settings only. It does not migrate existing data. The script backs up `.env` before changes and recreates affected services after confirmation.
 
 ## Upgrade and rollback
 
-Upgrades must run in an interactive terminal and require explicit human confirmation. A non-interactive environment cannot perform a regular upgrade.
+An upgrade may briefly interrupt service, so schedule a maintenance window. A regular upgrade must run in an interactive terminal and requires confirmation. In a non-interactive environment, only `--check` is available.
 
-```bash
-# Check before upgrading. This does not change the deployment.
-./upgrade.sh /opt/swanlab --check
+### Upgrade script arguments
 
-# Upgrade to the version in the current templates.
-./upgrade.sh /opt/swanlab
-
-# Select a version or use already-loaded images.
-./upgrade.sh /opt/swanlab --version 3.7.0
-./upgrade.sh /opt/swanlab --offline
+```text
+./upgrade.sh [RUN_DIRECTORY] [OPTIONS]
 ```
 
-You can omit the run directory when there is exactly one docker-v2 deployment:
+| Argument | Usage |
+| --- | --- |
+| `RUN_DIRECTORY` | Optional positional argument for the deployed run directory. If omitted, the script selects a deployment only when it finds a unique candidate. Specify a path if there are multiple candidates. |
+| `--check` | Runs pre-upgrade checks only and does not change the deployment. This can be used in a non-interactive environment. |
+| `--version X.Y.Z` | Selects the target version, using three numeric components such as `3.7.0`. If omitted, the version in the current `.env.example` template is used. |
+| `--offline`, `-o` | Upgrades offline by skipping image pulls and checking for the required images on the host. |
+| `--rollback BACKUP_DIRECTORY` | Restores configuration and image versions from an upgrade backup. The directory is usually under `backups/pre-upgrade-<timestamp>/` in the run directory. This does not roll back databases or restore data snapshots. |
+
+Common commands:
 
 ```bash
-./upgrade.sh
+# Check before upgrading
+./upgrade.sh ./swanlab --check
+
+# Upgrade to the version specified by the current template
+./upgrade.sh ./swanlab
+
+# Upgrade to a specified version, or upgrade with images already loaded locally
+./upgrade.sh ./swanlab --version 3.7.0
+./upgrade.sh ./swanlab --offline
+
+# Roll back configuration using the backup path printed by the upgrade
+./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<timestamp>
 ```
 
-The upgrade creates a configuration backup. To roll back, use the backup directory printed by the upgrade:
+The upgrade creates a configuration backup first. Put custom Compose settings, such as image overrides, in `docker-compose.override.yaml` in the run directory. The upgrade preserves this file.
 
-```bash
-./upgrade.sh /opt/swanlab --rollback /opt/swanlab/backups/pre-upgrade-<timestamp>
-```
+### Notes for deployments from before 3.7.0
 
-> **Upgrading deployments from before 3.7.0**
->
-> `upgrade.sh` detects legacy Docker deployments and migrates them to docker-v2 in the existing run directory. Migration stops the services, so schedule a maintenance window and confirm the operation manually. The run directory is kept in place. No migration to a new target directory is performed.
->
-> Migration and rollback handle configuration files only. They do not include PostgreSQL, ClickHouse, Redis, or object-storage snapshots. Rolling back configuration does not undo database migrations or restore data. Make separate data backups if you need a reliable recovery path.
+The upgrade script detects legacy Docker deployments and migrates them to docker-v2 in the existing run directory. Migration stops the services, so schedule a maintenance window and confirm the operation manually. It does not move the run directory or copy the deployment to a new directory.
+
+Migration and rollback handle configuration files only. They do not include PostgreSQL, ClickHouse, Redis, or object-storage snapshots. Rolling back configuration does not undo database migrations or restore data. Make separate data backups if you need a reliable recovery path.
 
 ## Important files in the run directory
 
@@ -126,4 +143,4 @@ The upgrade creates a configuration backup. To roll back, use the backup directo
 - `config/`: service configuration
 - `backups/`: configuration backups from upgrades and configuration changes
 
-Running services use the files in the run directory. After changing configuration, use `configure.sh` or run Docker Compose commands from the run directory.
+Running services use the files in the run directory. For routine changes, use `configure.sh` or run Docker Compose commands from the run directory.
