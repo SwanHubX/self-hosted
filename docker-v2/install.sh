@@ -5,10 +5,10 @@
 # 示例:
 #   ./install.sh                          # 交互式安装到 ./swanlab
 #   ./install.sh -s                       # 免交互安装（全部本机部署）
-#   ./install.sh /opt/swanlab -d /data -p 80
-#   ./install.sh /opt/swanlab -o          # 离线安装
+#   ./install.sh ./swanlab -d /data -p 80
+#   ./install.sh ./swanlab -o             # 离线安装
 #   cp .env.example .env && ./install.sh  # 确认 docker-v2/.env 中的参数后安装
-#   ./install.sh -e /opt/my.env /opt/swanlab
+#   ./install.sh -e .env ./swanlab
 #
 # 配置来源：.env.example 是模板，.env 才是生效配置。install.sh 读取一份 .env 作为输入，
 #           生成最终配置到运行目录的 .env；使用 docker-v2/.env 安装时会自动移入运行目录，
@@ -60,7 +60,7 @@ fi
 DEPLOYMENT_STATE=$(detect_deployment_state "$RUN_DIR" "$STATE_DATA_PATH")
 case "$DEPLOYMENT_STATE" in
   legacy)
-    die "$(swanlab_msg "检测到旧版 Docker 部署。install.sh 只用于全新部署，不会停止或迁移现有服务。请在维护窗口明确执行：${SCRIPT_DIR}/migrate.sh ${RUN_DIR}" "Legacy Docker deployment detected. install.sh is for fresh deployments and will not stop or migrate existing services. During a maintenance window, explicitly run: ${SCRIPT_DIR}/migrate.sh ${RUN_DIR}")"
+    die "$(swanlab_msg "检测到旧版 Docker 部署。install.sh 只用于全新部署，不会停止或迁移现有服务。请在维护窗口明确执行：${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}" "Legacy Docker deployment detected. install.sh is for fresh deployments and will not stop or migrate existing services. During a maintenance window, explicitly run: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}")"
     ;;
   v2)
     die "$(swanlab_msg "${RUN_DIR} 已是 docker-v2 运行目录，请使用 upgrade.sh 升级；install.sh 不会覆盖已有部署" "${RUN_DIR} is already a docker-v2 run directory. Use upgrade.sh to upgrade; install.sh will not overwrite an existing deployment.")"
@@ -555,7 +555,6 @@ echo "$(swanlab_msg "   - 调整业务副本数: 修改 ${RUN_DIR}/.env 中的 *
 echo "$(swanlab_msg "   - 调整 Vector 实例数: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vector <N>" "   - Change the number of Vector instances: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vector <N>")"
 echo "$(swanlab_msg "   - 升级版本: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}" "   - Upgrade: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}")"
 echo "$(swanlab_msg "   - 状态检查: ${SCRIPT_DIR}/check.sh ${RUN_DIR}" "   - Check status: ${SCRIPT_DIR}/check.sh ${RUN_DIR}")"
-echo "$(swanlab_msg "   - 旧版迁移: ${SCRIPT_DIR}/migrate.sh <旧版运行目录>（请先安排维护窗口）" "   - Migrate an older deployment: ${SCRIPT_DIR}/migrate.sh <old-run-directory> (schedule a maintenance window first)")"
 echo "$(swanlab_msg "💡 Vector 当前运行 ${VECTOR_REPLICAS} 个实例；扩缩容请使用 configure.sh --vector <N>，请勿使用 --scale" "💡 Vector is running ${VECTOR_REPLICAS} instance(s). To scale, use configure.sh --vector <N>; do not use --scale.")"
 if [ "$CH_EXTERNAL" -eq 0 ]; then
   echo "$(swanlab_msg "🗒️  本机 ClickHouse 系统日志已默认关闭（崩溃日志保留 7 天）" "🗒️  System logs are disabled by default for local ClickHouse (crash logs are kept for 7 days)")"

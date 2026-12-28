@@ -8,7 +8,6 @@
 #   --version X.Y.Z     指定目标版本（默认取模板 .env.example 中的 SWANLAB_VERSION）
 #   --offline | -o      离线模式：跳过拉取，仅校验本地镜像
 #   --rollback <dir>    手动回滚到 backups/pre-upgrade-<时间戳>/ 中的配置与镜像版本（不改动数据库）
-#   --yes | -y          跳过交互确认
 #
 # 注意：升级会短暂中断服务，请在维护窗口执行。
 # 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，升级会自动保留。
@@ -22,7 +21,6 @@ TARGET_DIR=""
 CHECK_ONLY=0
 ROLLBACK_DIR=""
 TARGET_VERSION=""
-ASSUME_YES=0
 OFFLINE=0
 
 POSITIONAL=()
@@ -32,7 +30,6 @@ while [ $# -gt 0 ]; do
     --rollback) [ -n "${2:-}" ] || die "--rollback 需要备份目录"; ROLLBACK_DIR="$2"; shift 2 ;;
     --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
     --offline|-o) OFFLINE=1; shift ;;
-    --yes|-y) ASSUME_YES=1; shift ;;
     -*) die "未知选项: $1" ;;
     *) POSITIONAL+=("$1"); shift ;;
   esac
@@ -61,6 +58,9 @@ fi
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 
 [ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
+if [ "$CHECK_ONLY" -eq 0 ] && [ ! -t 0 ]; then
+  die "upgrade.sh 必须在交互终端中运行并人工确认；非交互环境只能使用 --check"
+fi
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 
 # 3.7.0 之前版本通过 migrate.sh 迁移到 docker-v2，再继续升级。
@@ -74,19 +74,14 @@ if [ -z "$ROLLBACK_DIR" ]; then
       log_info "检测到 3.7.0 之前部署的版本；正式升级时会先迁移到 docker-v2。迁移会停止服务"
       exit 0
     fi
-    if [ "$ASSUME_YES" -eq 0 ] && [ ! -t 0 ]; then
-      die "检测到 3.7.0 之前部署的版本，迁移会停止服务；非交互环境请显式添加 --yes 确认"
-    fi
-    if [ "$ASSUME_YES" -eq 0 ]; then
-      read -r -p "检测到 3.7.0 之前部署的版本。此次更新会先迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
-      [[ "$CONFIRM_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
-    fi
+    read -r -p "检测到 3.7.0 之前部署的版本。此次更新会先原地迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
+    [[ "$CONFIRM_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
     require_compose_v5
     require_docker
     MIGRATE_ARGS=("$TARGET_DIR" --yes)
     [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
     log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
-    "${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
+    "${SCRIPT_DIR}/internal/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
     exit 0
   fi
 fi
@@ -255,10 +250,8 @@ fi
 require_docker
 
 # ---------------- 确认 ----------------
-if [ "$ASSUME_YES" -eq 0 ]; then
-  read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
-  [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
-fi
+read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
+[[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
 
 # ---------------- 1. 提前拉取目标版本镜像 ----------------
 PREPULL_DIR=$(mktemp -d)

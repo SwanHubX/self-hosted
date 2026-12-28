@@ -12,7 +12,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-TARGET_DIR="swanlab"
+TARGET_DIR=""
 STATUS_ONLY=0
 VECTOR_NEW=""
 
@@ -26,6 +26,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#POSITIONAL[@]} -gt 0 ] && TARGET_DIR="${POSITIONAL[0]}"
+if [ -z "$TARGET_DIR" ]; then
+  if TARGET_DIR=$(discover_deployment_dir v2); then
+    log_info "已找到运行目录: ${TARGET_DIR}"
+  else
+    discovery_status=$?
+    [ "$discovery_status" -ne 2 ] || die "自动发现到多个 docker-v2 运行目录，请通过位置参数明确指定其中一个"
+    TARGET_DIR="${SCRIPT_DIR}/swanlab"
+  fi
+fi
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）配置调整 =====${reset}"
 

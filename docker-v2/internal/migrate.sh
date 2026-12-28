@@ -2,17 +2,16 @@
 # SwanLab Self-Hosted 迁移执行器（旧版 docker → docker-v2）
 #
 # v1 → v2 存量迁移的显式入口：
-#   ./migrate.sh [旧 swanlab 运行目录] [--to <新目录>] [--offline|-o] [--yes|-y]
+#   ./migrate.sh [旧 swanlab 运行目录] [--offline|-o] [--yes|-y]
 # 示例：
 #   ./migrate.sh /opt/swanlab                       # 原地迁移
-#   ./migrate.sh /opt/swanlab --to /data2/swanlab   # 复制数据到新目录并保留旧目录
-#   ./migrate.sh /opt/swanlab -o -y                  # 离线镜像且明确确认执行
+#   ./migrate.sh#   ./migrate.sh /opt/swanlab -o -y                  # 离线镜像且明确确认执行
 #
 # 流程：
 #   校验旧部署 → 预拉镜像 → 备份配置 → 准备 Redis AOF → 停止写入并等待落盘 → 下线旧容器 → 生成新配置 → 启动并校验
 set -o pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
@@ -28,16 +27,14 @@ ASSUME_YES=0
 
 usage() {
   cat <<'EOF'
-用法: ./migrate.sh [运行目录] [--to <新目录>] [--offline|-o] [--yes|-y]
+用法: ./migrate.sh [运行目录] [--offline|-o] [--yes|-y]
 
   [运行目录]              可选：未传入时自动查找，交互终端找不到时提示输入
-  --to <目录>            将数据复制到新目录并保留旧目录（默认原地迁移）
   -o, --offline          离线模式：跳过拉取，仅检查本地镜像
   -y, --yes              跳过交互确认
 
 示例:
   ./migrate.sh /opt/swanlab
-  ./migrate.sh /opt/swanlab --to /data2/swanlab
   ./migrate.sh /opt/swanlab -o -y
 EOF
 }
@@ -46,8 +43,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --to)
-      [ -n "${2:-}" ] || { log_err "选项 --to 需要参数"; usage; exit 1; }
-      TO_DIR="$2"; shift 2 ;;
+      die "不支持 --to。升级必须在原运行目录中执行，避免回滚时丢失数据" ;;
     --offline|-o) OFFLINE=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -84,12 +80,12 @@ require_compose_v5
 resolve_docker_socket_path
 SOCKET_PATH="${DOCKER_SOCKET_PATH}"
 
-# 交互确认（非交互环境需加 --yes）
+# 交互确认
 confirm_or_die() {
   local prompt="$1"
   if [ "$ASSUME_YES" -eq 1 ]; then return 0; fi
   if [ ! -t 0 ]; then
-    die "非交互环境请添加 --yes 参数确认执行"
+    die "迁移必须在交互终端中人工确认"
   fi
   read -r -p "${prompt} (y/N): " ANS_MIGRATE
   [[ "$ANS_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
