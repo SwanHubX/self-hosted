@@ -10,6 +10,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 APP="${TMP_DIR}/docker-v2"
 cp -R "${REPO_ROOT}/docker-v2" "${APP}"
+# The migration executor lives in the repository template and is intentionally
+# excluded from deployed docker-v2 bundles. Include it in the test fixture.
+mkdir -p "${APP}/internal"
+cp "${REPO_ROOT}/docker-v2/internal/migrate.sh" "${APP}/internal/migrate.sh"
 RUN_DIR="${TMP_DIR}/legacy swanlab"
 DATA_DIR="${RUN_DIR}/data"
 mkdir -p "${DATA_DIR}/postgres/data" "${DATA_DIR}/redis" "${DATA_DIR}/clickhouse/store" "${DATA_DIR}/minio/swanlab-public"
@@ -112,7 +116,12 @@ chmod +x "${TMP_DIR}/bin/sleep" "${TMP_DIR}/bin/docker"
 export DOCKER_CALLS="${TMP_DIR}/docker.calls"
 export FAKE_REDIS_AOF_STATE="${TMP_DIR}/redis-aof-enabled"
 : > "${DOCKER_CALLS}"
-PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/${entrypoint}.sh" "${RUN_DIR}" -y -o \
+if [ "$entrypoint" = migrate ]; then
+  ENTRYPOINT_SCRIPT="${APP}/internal/migrate.sh"
+else
+  ENTRYPOINT_SCRIPT="${APP}/upgrade.sh"
+fi
+PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" -y -o \
   || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
 
 # 新编排与旧配置/数据都在原地就绪。
