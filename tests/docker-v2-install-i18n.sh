@@ -17,6 +17,8 @@ fail() {
 assert_language() {
   local expected="$1" actual
   shift
+  # The command string is intentionally literal because bash -c expands its positional parameters.
+  # shellcheck disable=SC2016
   actual="$(env -u LC_ALL -u LC_MESSAGES -u LANG "$@" "${BASH_BIN}" -c \
     'source "$1"; detect_script_language; printf "%s" "${SWANLAB_SCRIPT_LANG}"' _ "${COMMON_SH}")"
   [ "${actual}" = "${expected}" ] || fail "expected ${expected}, got ${actual}: $*"
@@ -37,6 +39,20 @@ assert_language en LANG=zh_CN.UTF-8 LC_MESSAGES=en_US.UTF-8
 assert_language en LANG=zh_CN.UTF-8 LC_ALL=en_US.UTF-8
 assert_language en
 
+# Neutral C.UTF-8 should use the macOS system locale when available.
+mkdir -p "${TMP_DIR}/mock-bin"
+cat > "${TMP_DIR}/mock-bin/defaults" <<'EOF'
+#!/usr/bin/env sh
+[ "$1" = read ] && [ "$2" = -g ] && [ "$3" = AppleLocale ] || exit 1
+printf '%s\n' zh_CN
+EOF
+chmod +x "${TMP_DIR}/mock-bin/defaults"
+# shellcheck disable=SC2016
+actual="$(env -u LC_ALL -u LC_MESSAGES -u LANG LC_ALL=C.UTF-8 PATH="${TMP_DIR}/mock-bin:${PATH}" \
+  "${BASH_BIN}" -c 'source "$1"; detect_script_language; printf "%s" "${SWANLAB_SCRIPT_LANG}"' _ "${COMMON_SH}")"
+[ "${actual}" = zh ] || fail "C.UTF-8 should fall back to the macOS system locale"
+
+# shellcheck disable=SC2016
 default_message="$(env SWANLAB_SCRIPT_LANG=en "${BASH_BIN}" -c \
   'source "$1"; swanlab_msg "中文" "English"' _ "${COMMON_SH}")"
 [ "${default_message}" = "中文" ] || fail "scripts without language detection should keep Chinese messages"
@@ -64,6 +80,8 @@ done
 : > "${TMP_DIR}/invalid.env"
 validate() {
   local locale="$1"
+  # Keep the script literal so validate_env receives the child shell's second argument.
+  # shellcheck disable=SC2016
   env -u LC_ALL -u LC_MESSAGES LANG="${locale}" "${BASH_BIN}" -c \
     'source "$1"; detect_script_language; validate_env "$2"' _ "${COMMON_SH}" "${TMP_DIR}/invalid.env" 2>&1 || true
 }

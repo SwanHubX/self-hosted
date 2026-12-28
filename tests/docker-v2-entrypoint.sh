@@ -146,7 +146,7 @@ grep -F "migrate.sh ${LEGACY}" <<<"${install_output}" >/dev/null || fail "instal
 echo "== 3. install.sh 不覆盖 docker-v2、未知编排或独立存量数据 =="
 assert_install_rejects() {
   local dir="$1" expected="$2" output
-  if output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/install.sh" "${dir}" -s -o 2>&1); then
+  if output=$(env LC_ALL=en_US.UTF-8 bash "${APP}/install.sh" "${dir}" -s -o 2>&1); then
     fail "install.sh 应拒绝 ${dir}"
   fi
   grep -F "${expected}" <<<"${output}" >/dev/null || fail "拒绝 ${dir} 时缺少提示: ${expected}；实际输出: ${output}"

@@ -33,13 +33,24 @@ swanlab_msg() {
   fi
 }
 
-# 按 gettext 的区域设置优先级选择语言；所有 zh*（简体、繁体）均使用中文，其余使用英文。
+# 按 gettext 的区域设置优先级选择语言。中性的 C.UTF-8 在 macOS 上回退到系统区域设置。
 detect_script_language() {
   local locale="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
-  locale="${locale%%.*}"
   locale="${locale%%@*}"
   case "$locale" in
     zh|zh_*|zh-*) SWANLAB_SCRIPT_LANG=zh ;;
+    C.UTF-8|C.utf8|POSIX.UTF-8|POSIX.utf8)
+      local system_locale=""
+      if command -v defaults >/dev/null 2>&1; then
+        system_locale=$(defaults read -g AppleLocale 2>/dev/null || true)
+      fi
+      system_locale="${system_locale%%.*}"
+      system_locale="${system_locale%%@*}"
+      case "$system_locale" in
+        zh|zh_*|zh-*) SWANLAB_SCRIPT_LANG=zh ;;
+        *)            SWANLAB_SCRIPT_LANG=en ;;
+      esac
+      ;;
     *)            SWANLAB_SCRIPT_LANG=en ;;
   esac
 }
@@ -1077,18 +1088,18 @@ wait_services_healthy() {
       done
       case "$run_state" in
         created|exited|dead|restarting)
-          echo "$(swanlab_msg " ❌ 未运行（状态: ${run_state}）" " ❌ Not running (state: ${run_state})")"
+          printf '%s\n' "$(swanlab_msg " ❌ 未运行（状态: ${run_state}）" " ❌ Not running (state: ${run_state})")"
           failed="$failed $name"
           ;;
         "")
-          echo "$(swanlab_msg " ❌ 容器不存在" " ❌ Container does not exist")"
+          printf '%s\n' "$(swanlab_msg " ❌ 容器不存在" " ❌ Container does not exist")"
           failed="$failed $name"
           ;;
         *)
           if [ "$status" = "healthy" ]; then
-            echo "$(swanlab_msg " ✅ 正常" " ✅ Healthy")"
+            printf '%s\n' "$(swanlab_msg " ✅ 正常" " ✅ Healthy")"
           elif [ "$status" = "none" ]; then
-            echo "$(swanlab_msg " ⏭️  跳过（无健康检查）" " ⏭️  Skipped (no health check)")"
+            printf '%s\n' "$(swanlab_msg " ⏭️  跳过（无健康检查）" " ⏭️  Skipped (no health check)")"
           else
             if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
               echo " ❌ Unhealthy (${status:-timed out})"
@@ -1104,7 +1115,7 @@ wait_services_healthy() {
 
   if [ -n "$failed" ]; then
     log_err "$(swanlab_msg "以下服务未在 ${timeout}s 内就绪:${failed}" "The following services were not ready within ${timeout}s:${failed}")"
-    echo "$(swanlab_msg "💡 查看日志: cd ${run_dir} && docker compose logs <service>" "💡 View logs: cd ${run_dir} && docker compose logs <service>")"
+    printf '%s\n' "$(swanlab_msg "💡 查看日志: cd ${run_dir} && docker compose logs <service>" "💡 View logs: cd ${run_dir} && docker compose logs <service>")"
     return 1
   fi
   log_ok "$(swanlab_msg "所有服务均已就绪" "All services are ready")"
@@ -1115,7 +1126,7 @@ wait_services_healthy() {
 print_access_urls() {
   local port="$1"
   local lan_ip="" wan_ip="" os_type
-  echo "$(swanlab_msg "🎉 安装完成！可通过以下地址访问 SwanLab：" "🎉 Installation complete! Access SwanLab at:")"
+  printf '%s\n' "$(swanlab_msg "🎉 安装完成！可通过以下地址访问 SwanLab：" "🎉 Installation complete! Access SwanLab at:")"
   echo "   > Local:    http://localhost:${port}"
   echo "               http://127.0.0.1:${port}"
   os_type=$(uname -s)
@@ -1129,6 +1140,6 @@ print_access_urls() {
   if command -v curl >/dev/null 2>&1; then
     wan_ip=$(curl -s --max-time 2 ifconfig.me 2>/dev/null)
   fi
-  [ -n "$wan_ip" ] && echo "$(swanlab_msg "   > Internet: http://${wan_ip}:${port}（需开放端口/防火墙）" "   > Internet: http://${wan_ip}:${port} (open this port in your firewall)")"
+  [ -n "$wan_ip" ] && printf '%s\n' "$(swanlab_msg "   > Internet: http://${wan_ip}:${port}（需开放端口/防火墙）" "   > Internet: http://${wan_ip}:${port} (open this port in your firewall)")"
   echo
 }
