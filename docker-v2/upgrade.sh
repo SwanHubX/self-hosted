@@ -81,7 +81,13 @@ if [ -z "$ROLLBACK_DIR" ]; then
       read -r -p "检测到 3.7.0 之前部署的版本。此次更新会先迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
       [[ "$CONFIRM_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
     fi
-    MIGRATE_LEGACY=1
+    require_compose_v5
+    require_docker
+    MIGRATE_ARGS=("$TARGET_DIR" --yes)
+    [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
+    log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
+    "${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
+    exit 0
   fi
 fi
 
@@ -250,20 +256,8 @@ require_docker
 
 # ---------------- 确认 ----------------
 if [ "$ASSUME_YES" -eq 0 ]; then
-  if [ "$MIGRATE_LEGACY" -eq 1 ]; then
-    read -r -p "此次更新会将 3.7.0 之前版本迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM
-  else
-    read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
-  fi
+  read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
-fi
-
-if [ "$MIGRATE_LEGACY" -eq 1 ]; then
-  MIGRATE_ARGS=("$TARGET_DIR" --yes)
-  [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
-  log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
-  "${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
-  exit 0
 fi
 
 # ---------------- 1. 提前拉取目标版本镜像 ----------------

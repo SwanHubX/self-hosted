@@ -169,6 +169,18 @@ grep -F -- "--yes" "${TMP_DIR}/upgrade-noninteractive.out" >/dev/null || fail "u
 grep -F '"${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}"' "${APP}/upgrade.sh" >/dev/null \
   || fail "upgrade.sh 未调用迁移执行器"
 
+# 旧版 .env 不包含 docker-v2 新变量，升级入口应先授权再直接分派迁移。
+# 使用 --yes 覆盖已确认的非交互路径，迁移执行器会捕获参数并返回成功。
+: > "${MIGRATE_CAPTURE}"
+env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o --yes \
+  >"${TMP_DIR}/upgrade-legacy-confirmed.out" 2>&1 \
+  || fail "旧版部署确认后应直接迁移，不应被 docker-v2 .env 校验拦截"
+grep -F "${LEGACY}" "${MIGRATE_CAPTURE}" >/dev/null || fail "确认后未调用迁移执行器"
+grep -F -- "--yes" "${MIGRATE_CAPTURE}" >/dev/null || fail "升级入口未向迁移执行器传递确认"
+if grep -F "SWANLAB_VERSION 不能为空" "${TMP_DIR}/upgrade-legacy-confirmed.out" >/dev/null; then
+  fail "旧版 .env 不应进入 docker-v2 配置校验"
+fi
+
 : > "${MIGRATE_CAPTURE}"
 check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1) \
   || fail "upgrade.sh --check 不应修改旧版部署"
