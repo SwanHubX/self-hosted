@@ -3,7 +3,6 @@ NEW_VERSION ?=
 
 FILES := \
 	docker/docker-compose.yaml \
-	docker/upgrade.sh \
 	docker-v2/.env.example \
 	docker-v2/docker-compose.yaml \
 	docker-v2/install.sh \

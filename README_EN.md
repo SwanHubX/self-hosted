@@ -54,9 +54,9 @@ Pull images ahead of deployment or upgrade to reduce downtime. For intranet envi
 ```bash
 cd self-hosted/scripts
 
-./pull-images.sh --v2         # pull all docker-v2 images
-./pull-images.sh --v2 --list  # print the image list only
-./pull-images.sh --v2 --save  # pull and save to swanlab_images.tar (for intranet deployment)
+./pull-images.sh         # pull all docker-v2 images
+./pull-images.sh --list  # print the image list only
+./pull-images.sh --save  # pull and save to swanlab_images.tar (for intranet deployment)
 ```
 
 - Image tags match `SWANLAB_VERSION` in `docker-v2/.env.example`; run `git pull` first so the script's image list matches the target release
@@ -227,7 +227,7 @@ Deployments from versions before 3.7.0 must first be migrated to docker-v2. Afte
 - BugFix: Fix the issue where some experiments cannot be automatically closed
 
 **v1.1 (2025.4.27)**
-SwanLab images have been updated to v1.1. Users who are deploying for the first time can directly run `install.sh` to access v1.1, and users of the original v1 version can directly run `docker/upgrade.sh` to update and restart the `docker-compose.yaml`.
+SwanLab images were updated to v1.1.
 </details>
 
 <br>

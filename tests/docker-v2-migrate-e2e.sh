@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# migrate.sh 旧版迁移端到端测试：运行真实迁移逻辑，仅模拟 Docker CLI。
+# migrate.sh 直接迁移和 upgrade.sh 自动迁移端到端测试：运行真实迁移逻辑，仅模拟 Docker CLI。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +24,20 @@ MINIO_ROOT_PASSWORD=legacy-minio-pass
 DATA_PATH=./data
 EXPOSE_PORT=18080
 EOF
-cp "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.yaml"
+entrypoint=${1:-migrate}
+legacy_compose="${REPO_ROOT}/docker/docker-compose.yaml"
+case "$entrypoint" in
+  migrate) ;;
+  upgrade)
+    legacy_compose="${TMP_DIR}/v3.5.0.yaml"
+    git -C "$REPO_ROOT" show refs/tags/v3.5.0:docker/docker-compose.yaml > "$legacy_compose"
+    ;;
+  *) fail "用法: $0 [migrate|upgrade]" ;;
+esac
+cp "$legacy_compose" "${RUN_DIR}/docker-compose.yaml"
+EXPECTED_VERSION=$(sed -n 's/^SWANLAB_VERSION=//p' "${APP}/.env.example")
+[ -n "$EXPECTED_VERSION" ] || fail "无法读取目标版本"
+export EXPECTED_VERSION
 
 mkdir -p "${TMP_DIR}/bin"
 cat > "${TMP_DIR}/bin/sleep" <<'EOF'
@@ -54,7 +67,7 @@ case "${command}" in
       *" exec "*" clickhouse-client "*"SELECT sum(rows)"*) printf '42\n' ;;
       *" exec "*" clickhouse-client "*"system.tables"*) : ;;
       *" version --short "*) printf '5.0.0\n' ;;
-      *" config --images "*) printf 'repo.swanlab.cn/self-hosted/swanlab-server:v3.7.0\n' ;;
+      *" config --images "*) printf 'repo.swanlab.cn/self-hosted/swanlab-server:v%s\n' "$EXPECTED_VERSION" ;;
       *" config --services "*) printf 'vector-1\n' ;;
       *" ps -aq "*) printf 'fake-container\n' ;;
     esac
@@ -99,8 +112,8 @@ chmod +x "${TMP_DIR}/bin/sleep" "${TMP_DIR}/bin/docker"
 export DOCKER_CALLS="${TMP_DIR}/docker.calls"
 export FAKE_REDIS_AOF_STATE="${TMP_DIR}/redis-aof-enabled"
 : > "${DOCKER_CALLS}"
-PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/migrate.sh" "${RUN_DIR}" -y -o \
-  || { cat "${DOCKER_CALLS}"; fail "migrate.sh 未完成旧版存量数据迁移"; }
+PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/${entrypoint}.sh" "${RUN_DIR}" -y -o \
+  || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
 
 # 新编排与旧配置/数据都在原地就绪。
 grep -q 'docker-compose.vector.yaml' "${RUN_DIR}/docker-compose.yaml" \
@@ -123,10 +136,16 @@ env_value() { awk -v key="$1" 'index($0, key "=") == 1 { print substr($0, length
   || fail "迁移后的 Next 默认副本数不是 1"
 [ "$(env_value EXPOSE_PORT "${RUN_DIR}/.env")" = "18080" ] \
   || fail "未继承旧端口"
-cmp -s "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.legacy.yaml.bak" \
+cmp -s "$legacy_compose" "${RUN_DIR}/docker-compose.legacy.yaml.bak" \
   || fail "缺少旧编排备份"
 metadata_backup=$(find "${RUN_DIR}/backups" -path '*/pre-migrate-*/metadata.txt' -print -quit)
 [ -n "${metadata_backup}" ] || fail "缺少迁移元数据备份"
+[ "$(env_value SWANLAB_VERSION "${RUN_DIR}/.env")" = "$EXPECTED_VERSION" ] \
+  || fail "迁移后未升级到 v${EXPECTED_VERSION}"
+if [ "$entrypoint" = upgrade ]; then
+  grep -Fxq 'from=docker(fluent-bit) v3.5.0' "$metadata_backup" || fail "迁移源应为 v3.5.0"
+  grep -Fxq "to=docker-v2 v${EXPECTED_VERSION}" "$metadata_backup" || fail "迁移目标版本错误"
+fi
 for marker in \
   "data/postgres/data/PG_VERSION:legacy-pg-marker" \
   "data/redis/dump.rdb:legacy-redis-marker" \

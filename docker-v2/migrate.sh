@@ -212,7 +212,7 @@ render_vector_compose "${PREPULL_DIR}/docker-compose.vector.yaml" \
   || die "生成临时拉取配置失败（旧版服务未受影响）"
 log_info "正在提前拉取 docker-v2 镜像（v${TARGET_VERSION}，旧版服务正常运行中）..."
 pull_images "$PREPULL_DIR" "$OFFLINE" \
-  || die "镜像拉取失败，迁移已中止（旧版服务未受影响）。请检查网络或镜像仓库权限；离线环境请参考 scripts/pull-images.sh --v2"
+  || die "镜像拉取失败，迁移已中止（旧版服务未受影响）。请检查网络或镜像仓库权限；离线环境请参考 scripts/pull-images.sh"
 rm -rf "$PREPULL_DIR"
 trap - EXIT
 

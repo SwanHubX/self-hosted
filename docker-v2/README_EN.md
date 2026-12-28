@@ -33,7 +33,7 @@ Choose a command by the task: run `install.sh` for a fresh deployment, `migrate.
 | Item                | Requirement            | Notes                                                                                                                                                             |
 | ------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Docker Engine**   | `>= 20.10`             | Install with [`../scripts/install-docker.sh`](../scripts/install-docker.sh)                                                                                       |
-| **Docker Compose**  | **`>= v5.0`**          | Requires Compose 5.0+ to merge same-name services via `include`; older versions fail with `conflicts with imported resource`. Upgrade with your package manager or [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) |
+| **Docker Compose**  | **`>= v5.0`**          | Requires Compose 5.0+ to merge same-name services via `include`; older versions fail with `conflicts with imported resource`. Upgrade with your package manager or [`../scripts/install-docker.sh`](../scripts/install-docker.sh) |
 | **Resources**       | **`>= 4 vCPU / 8 GB`** | Recommended minimum; add CPU and memory for high load or many concurrent experiments                                                                                     |
 | **Free disk space** | **`>= 50 GiB` recommended** | On the partition containing `DATA_PATH`. By default, allow 40 GiB for one Vector instance's buffer (4 × 10 GiB) plus 10 GiB for runtime headroom; recalculate when replica count or `VECTOR_BUFFER_MAX_SIZE` changes |
 | **Network port**    | `8000` by default      | Web entry point; customize with `-p`                                                                                                                              |
@@ -120,7 +120,7 @@ When no `.env` exists, `install.sh` asks for `SWANLAB_VERSION`, `EXPOSE_PORT`, `
 
 ```bash
 cd self-hosted/scripts
-./pull-images.sh --v2 --save   # produces swanlab_images.tar
+./pull-images.sh --save   # produces swanlab_images.tar
 ```
 
 2. **Transfer to the target host**: copy the `self-hosted` repository and `swanlab_images.tar` to the host.
@@ -132,7 +132,7 @@ cd self-hosted/docker-v2
 ./install.sh -o
 ```
 
-If you plan to install a different `SWANLAB_VERSION`, note that `pull-images.sh --v2` currently bundles a fixed set of versions that may not include it. Use an image bundle for the version you intend to install.
+If you plan to install a different `SWANLAB_VERSION`, note that `pull-images.sh` currently bundles a fixed set of versions that may not include it. Use an image bundle for the version you intend to install.
 
 ---
 

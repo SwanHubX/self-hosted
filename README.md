@@ -54,9 +54,9 @@ cd self-hosted/docker-v2
 ```bash
 cd self-hosted/scripts
 
-./pull-images.sh --v2         # 拉取 docker-v2 全部镜像
-./pull-images.sh --v2 --list  # 只查看镜像清单，不执行拉取
-./pull-images.sh --v2 --save  # 拉取并打包为 swanlab_images.tar（离线部署）
+./pull-images.sh         # 拉取 docker-v2 全部镜像
+./pull-images.sh --list  # 只查看镜像清单，不执行拉取
+./pull-images.sh --save  # 拉取并打包为 swanlab_images.tar（离线部署）
 ```
 
 - 镜像 tag 与 `docker-v2/.env.example` 的 `SWANLAB_VERSION` 对应；升级前先 `git pull` 更新脚本中的镜像清单
@@ -229,7 +229,7 @@ cd docker-v2
 - BugFix: 修复实验无法自动关闭的问题
 
 **v1.1 (2025.4.27)**
-swanlab相关镜像已更新至v1.1版本，初次使用的用户直接运行`install.sh` 即可享用v1.1版本，原v1版本用户可直接运行`docker/upgrade.sh`对`docker-compose.yaml`进行升级重启。
+SwanLab 相关镜像已更新至 v1.1。
 </details>
 
 <br>

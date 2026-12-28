@@ -33,7 +33,7 @@
 | 项目               | 要求             | 说明                                                                                                                              |
 | :----------------- | :--------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
 | **Docker Engine**  | `>= 20.10`       | 可通过 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 安装                                                        |
-| **Docker Compose** | **`>= v5.0`**    | 必需；`include` 合并同名 service 需 Compose 5.0+，低版本会报 `conflicts with imported resource`；可通过系统包管理器或 [`../scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh) 升级 |
+| **Docker Compose** | **`>= v5.0`**    | 必需；`include` 合并同名 service 需 Compose 5.0+，低版本会报 `conflicts with imported resource`；可通过系统包管理器或 [`../scripts/install-docker.sh`](../scripts/install-docker.sh) 升级 |
 | **资源建议**       | **`≥ 4 核 8GB`** | 最低建议配置；高负载或大量并发实验时，建议增加 CPU 与内存                                                                           |
 | **磁盘可用空间**   | **建议 `>= 50 GiB`** | `DATA_PATH` 所在分区；默认 1 个 Vector 实例建议预留 40 GiB 缓冲（4 × 10 GiB）和 10 GiB 运行余量；实例数或 `VECTOR_BUFFER_MAX_SIZE` 改变后按相同公式重新计算 |
 | **网络端口**       | 默认 `8000`      | Web 网关入口，可通过 `-p` 自定义                                                                                                  |
@@ -120,7 +120,7 @@ swanlab/
 
 ```bash
 cd self-hosted/scripts
-./pull-images.sh --v2 --save   # 生成 swanlab_images.tar
+./pull-images.sh --save   # 生成 swanlab_images.tar
 ```
 
 2. **传输到目标机器**：把 `self-hosted` 仓库和 `swanlab_images.tar` 上传到目标机器。
@@ -132,7 +132,7 @@ cd self-hosted/docker-v2
 ./install.sh -o
 ```
 
-如果要安装其他 `SWANLAB_VERSION`，请注意 `pull-images.sh --v2` 当前打包的是一组固定版本，其中可能没有目标版本镜像。请改用对应版本的镜像包。
+如果要安装其他 `SWANLAB_VERSION`，请注意 `pull-images.sh` 当前打包的是一组固定版本，其中可能没有目标版本镜像。请改用对应版本的镜像包。
 
 ---
 

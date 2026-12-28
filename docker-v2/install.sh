@@ -499,7 +499,7 @@ fi
 
 # ---- 7. 拉取镜像 ----
 pull_images "${STAGE_DIR}" "${OFFLINE}" \
-  || die "$(swanlab_msg "镜像不可用。离线环境请先使用 scripts/pull-images.sh --v2 --save 打包，在目标机 docker load 后加 -o 重试" "Images are unavailable. For an offline environment, first package them with scripts/pull-images.sh --v2 --save, load them on the target machine with docker load, and try again with -o.")"
+  || die "$(swanlab_msg "镜像不可用。离线环境请先使用 scripts/pull-images.sh --save 打包，在目标机 docker load 后加 -o 重试" "Images are unavailable. For an offline environment, first package them with scripts/pull-images.sh --save, load them on the target machine with docker load, and try again with -o.")"
 
 # ---- 8. 写入运行目录 ----
 log_info "$(swanlab_msg "生成运行目录配置 ${RUN_DIR}/.env（来源: ${ENV_FILE}）" "Generating ${RUN_DIR}/.env from ${ENV_FILE}")"

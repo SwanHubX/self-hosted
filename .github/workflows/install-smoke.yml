@@ -5,9 +5,8 @@ on:
   pull_request:
     paths:
       - "docker-v2/**"
-      - "docker/upgrade.sh"
+      - "docker/docker-compose.yaml"
       - "tests/docker-v2-*.sh"
-      - "tests/migrate-registry.sh"
       - ".github/workflows/install-smoke.yml"
 
 jobs:
@@ -26,15 +25,7 @@ jobs:
           tests/docker-v2-migrate-e2e.sh
           tests/docker-v2-install-i18n.sh
 
-  migrate-registry-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Run migrate_registry unit tests
+      - name: Upgrade v3.5.0 to the current version via automatic migration
         run: |
-          chmod +x tests/*.sh
-          tests/migrate-registry.sh
+          git fetch --depth=1 origin tag v3.5.0
+          tests/docker-v2-migrate-e2e.sh upgrade
