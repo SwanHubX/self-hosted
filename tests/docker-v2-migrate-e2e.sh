@@ -125,8 +125,8 @@ env_value() { awk -v key="$1" 'index($0, key "=") == 1 { print substr($0, length
   || fail "未继承旧端口"
 cmp -s "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.legacy.yaml.bak" \
   || fail "缺少旧编排备份"
-find "${RUN_DIR}/backups" -path '*/pre-migrate-*/metadata.txt' -print -quit | grep -q . \
-  || fail "缺少迁移元数据备份"
+metadata_backup=$(find "${RUN_DIR}/backups" -path '*/pre-migrate-*/metadata.txt' -print -quit)
+[ -n "${metadata_backup}" ] || fail "缺少迁移元数据备份"
 for marker in \
   "data/postgres/data/PG_VERSION:legacy-pg-marker" \
   "data/redis/dump.rdb:legacy-redis-marker" \

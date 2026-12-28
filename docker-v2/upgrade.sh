@@ -109,7 +109,7 @@ if [ -n "$ROLLBACK_DIR" ]; then
     && cp "${TARGET_DIR}/docker-compose.vector.yaml" "$PRE_ROLLBACK/"
   [ -f "${TARGET_DIR}/docker-compose.override.yaml" ] \
     && cp "${TARGET_DIR}/docker-compose.override.yaml" "$PRE_ROLLBACK/"
-  [ -d "${TARGET_DIR}/config" ] && cp -r "${TARGET_DIR}/config" "$PRE_ROLLBACK/"
+  [ -d "${TARGET_DIR}/config" ] && cp -R "${TARGET_DIR}/config" "$PRE_ROLLBACK/"
   log_ok "已备份当前配置到 ${PRE_ROLLBACK}"
 
   # 还原配置文件
@@ -130,7 +130,7 @@ if [ -n "$ROLLBACK_DIR" ]; then
   fi
   if [ -d "${ROLLBACK_DIR}/config" ]; then
     rm -rf "${TARGET_DIR}/config"
-    cp -r "${ROLLBACK_DIR}/config" "${TARGET_DIR}/"
+    cp -R "${ROLLBACK_DIR}/config" "${TARGET_DIR}/"
   fi
 
   validate_env "${TARGET_DIR}/.env" || die "还原后的 .env 校验失败（原配置已备份于 ${PRE_ROLLBACK}）"
@@ -251,7 +251,7 @@ PREPULL_DIR=$(mktemp -d)
 # shellcheck disable=SC2064
 trap "rm -rf '${PREPULL_DIR}'" EXIT
 cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${PREPULL_DIR}/"
-cp -r "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
+cp -R "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
 cp "${TARGET_DIR}/.env" "${PREPULL_DIR}/.env"
 if [ -n "$OVERRIDE_FILE" ]; then
   cp "$OVERRIDE_FILE" "${PREPULL_DIR}/docker-compose.override.yaml"
@@ -280,7 +280,7 @@ fi
 if [ -n "$OVERRIDE_FILE" ]; then
   cp "$OVERRIDE_FILE" "$BACKUP_DIR/" || die "备份覆盖文件失败（${BACKUP_DIR}）"
 fi
-cp -r "${TARGET_DIR}/config" "$BACKUP_DIR/" \
+cp -R "${TARGET_DIR}/config" "$BACKUP_DIR/" \
   || die "备份 config 目录失败（${BACKUP_DIR}）"
 {
   echo "date=$(date '+%Y-%m-%dT%H:%M:%S%z')"
@@ -299,7 +299,7 @@ stop_vector_services "$TARGET_DIR" || die "停止 Vector 失败，升级已中�
 # ---------------- 3. 更新配置文件与版本号 ----------------
 cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${TARGET_DIR}/"
 rm -rf "${TARGET_DIR}/config"
-cp -r "${SCRIPT_DIR}/config" "${TARGET_DIR}/config"
+cp -R "${SCRIPT_DIR}/config" "${TARGET_DIR}/config"
 env_set SWANLAB_VERSION "$TARGET_VERSION" "${TARGET_DIR}/.env"
 env_set VECTOR_REPLICAS "$REPLICAS" "${TARGET_DIR}/.env"
 render_vector_compose "${TARGET_DIR}/docker-compose.vector.yaml" \

@@ -198,7 +198,7 @@ PREPULL_DIR=$(mktemp -d) || die "创建临时目录失败"
 # shellcheck disable=SC2064
 trap "rm -rf '${PREPULL_DIR}'" EXIT
 cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${PREPULL_DIR}/"
-cp -r "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
+cp -R "${SCRIPT_DIR}/config" "${PREPULL_DIR}/config"
 cp "${SCRIPT_DIR}/.env.example" "${PREPULL_DIR}/.env"
 env_set COMPOSE_PROJECT_NAME "$PROJECT_NAME" "${PREPULL_DIR}/.env"
 env_set SWANLAB_VERSION "$TARGET_VERSION" "${PREPULL_DIR}/.env"
@@ -385,7 +385,7 @@ fi
 log_info "正在生成 docker-v2 配置文件到 ${DEST_DIR} ..."
 cp -f "${SCRIPT_DIR}/docker-compose.yaml" "${DEST_DIR}/" || die "复制 docker-compose.yaml 失败"
 rm -rf "${DEST_DIR}/config"
-cp -r "${SCRIPT_DIR}/config" "${DEST_DIR}/config" || die "复制 config 目录失败"
+cp -R "${SCRIPT_DIR}/config" "${DEST_DIR}/config" || die "复制 config 目录失败"
 
 # 基于 .env.example 合并旧版 .env 中的非空配置
 LEGACY_ENV_SRC="${BACKUP_DIR}/.env"
