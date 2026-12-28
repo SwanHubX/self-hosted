@@ -2,6 +2,7 @@
 # SwanLab Self-Hosted（docker-v2）安装脚本
 #
 # 用法: ./install.sh [运行目录(默认 ./swanlab)] [-d 数据路径] [-p 暴露端口] [-e .env] [-s 跳过交互] [-o|--offline]
+#         ./install.sh <旧版运行目录> [--to <新目录>] [-s] [-o|--offline]
 # 示例:
 #   ./install.sh                          # 交互式安装到 ./swanlab
 #   ./install.sh -s                       # 免交互安装（全部本机部署）
@@ -9,6 +10,8 @@
 #   ./install.sh /opt/swanlab -o          # 离线安装
 #   cp .env.example .env && ./install.sh  # 确认 docker-v2/.env 中的参数后安装
 #   ./install.sh -e /opt/my.env /opt/swanlab
+#   ./install.sh /opt/swanlab                    # 自动识别旧版部署并原位迁移到 docker-v2
+#   ./install.sh /opt/swanlab --to /data2/swanlab # 复制到新目录，保留旧目录
 #
 # 配置来源：.env.example 是模板，.env 才是生效配置。install.sh 读取一份 .env 作为输入，
 #           生成最终配置到运行目录的 .env；使用 docker-v2/.env 安装时会自动移入运行目录，
@@ -29,6 +32,8 @@ EXPOSE_PORT_SET=0
 SKIP_INPUT=0
 OFFLINE=0
 ENV_INPUT=""
+TO_DIR=""
+ASSUME_YES=0
 
 # 解析命令行参数
 while [ $# -gt 0 ]; do
@@ -36,7 +41,9 @@ while [ $# -gt 0 ]; do
     -d) [ -n "${2:-}" ] || die "$(swanlab_msg "选项 -d 需要参数" "Option -d requires an argument")"; DATA_PATH="$2"; DATA_PATH_SET=1; shift 2 ;;
     -p) [ -n "${2:-}" ] || die "$(swanlab_msg "选项 -p 需要参数" "Option -p requires an argument")"; EXPOSE_PORT="$2"; EXPOSE_PORT_SET=1; shift 2 ;;
     -e|--env-file) [ -n "${2:-}" ] || die "$(swanlab_msg "选项 $1 需要参数" "Option $1 requires an argument")"; ENV_INPUT="$2"; shift 2 ;;
+    --to) [ -n "${2:-}" ] || die "$(swanlab_msg "选项 --to 需要参数" "Option --to requires an argument")"; TO_DIR="$2"; shift 2 ;;
     -s) SKIP_INPUT=1; shift ;;
+    -y|--yes) SKIP_INPUT=1; ASSUME_YES=1; shift ;;
     -o|--offline) OFFLINE=1; shift ;;
     -*) die "$(swanlab_msg "无效选项: $1" "Invalid option: $1")" ;;
     *)  RUN_DIR="$1"; shift ;;
@@ -49,6 +56,41 @@ if [ ! -t 0 ]; then
 fi
 
 echo "${bold}$(swanlab_msg "===== SwanLab Self-Hosted（docker-v2）安装 =====" "===== SwanLab Self-Hosted (docker-v2) Installation =====")${reset}"
+
+# ---- 0. 识别目标目录：全新安装、旧版迁移或已安装的 docker-v2 ----
+STATE_DATA_PATH="$DATA_PATH"
+if [ "$DATA_PATH_SET" -eq 0 ] && [ -f "${RUN_DIR}/.env" ]; then
+  SEEDED_DATA_PATH=$(env_get DATA_PATH "${RUN_DIR}/.env")
+  [ -z "$SEEDED_DATA_PATH" ] || STATE_DATA_PATH="$SEEDED_DATA_PATH"
+fi
+DEPLOYMENT_STATE=$(detect_deployment_state "$RUN_DIR" "$STATE_DATA_PATH")
+case "$DEPLOYMENT_STATE" in
+  legacy)
+    if [ -n "$ENV_INPUT" ] || [ "$DATA_PATH_SET" -eq 1 ] || [ "$EXPOSE_PORT_SET" -eq 1 ]; then
+      die "$(swanlab_msg "旧版迁移沿用原部署的端口、数据目录与 .env，请移除 -e/-d/-p 后重试；跨目录请使用 --to" "Legacy migration keeps the original deployment's port, data path, and .env. Remove -e/-d/-p and retry; use --to to change the destination directory.")"
+    fi
+    MIGRATE_ARGS=("$RUN_DIR")
+    [ -z "$TO_DIR" ] || MIGRATE_ARGS+=(--to "$TO_DIR")
+    [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
+    if [ "$ASSUME_YES" -eq 1 ] || [ "$SKIP_INPUT" -eq 1 ]; then
+      MIGRATE_ARGS+=(--yes)
+    fi
+    log_info "$(swanlab_msg "检测到旧版 Docker 部署，交由安装入口执行存量数据迁移" "Legacy Docker deployment detected; handing off to the installer's data migration path")"
+    exec bash "${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}"
+    ;;
+  v2)
+    die "$(swanlab_msg "${RUN_DIR} 已是 docker-v2 运行目录，请使用 upgrade.sh 升级；install.sh 不会覆盖已有部署" "${RUN_DIR} is already a docker-v2 run directory. Use upgrade.sh to upgrade; install.sh will not overwrite an existing deployment.")"
+    ;;
+  unknown)
+    die "$(swanlab_msg "${RUN_DIR} 中存在无法识别的 docker-compose.yaml；为避免覆盖存量部署，安装已中止" "Unrecognized docker-compose.yaml in ${RUN_DIR}; installation stopped to avoid overwriting an existing deployment.")"
+    ;;
+  data-only)
+    die "$(swanlab_msg "在 ${STATE_DATA_PATH} 检测到存量数据，但 ${RUN_DIR} 缺少可识别的旧版部署文件。为避免新凭据无法打开既有数据库或遗漏 Redis 持久化转换，安装已中止；请恢复原 .env 与 docker-compose.yaml 后重试" "Existing data was found at ${STATE_DATA_PATH}, but ${RUN_DIR} has no recognizable legacy deployment files. Installation stopped to avoid opening existing databases with new credentials or skipping the Redis persistence conversion. Restore the original .env and docker-compose.yaml, then retry.")"
+    ;;
+esac
+if [ -n "$TO_DIR" ]; then
+  die "$(swanlab_msg "--to 仅用于旧版部署迁移" "--to is only supported when migrating a legacy deployment")"
+fi
 
 # ---- 1. 环境检查 ----
 require_docker
@@ -533,7 +575,7 @@ echo "$(swanlab_msg "   - 调整业务副本数: 修改 ${RUN_DIR}/.env 中的 *
 echo "$(swanlab_msg "   - 调整 Vector 实例数: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vector <N>" "   - Change the number of Vector instances: ${SCRIPT_DIR}/configure.sh ${RUN_DIR} --vector <N>")"
 echo "$(swanlab_msg "   - 升级版本: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}" "   - Upgrade: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}")"
 echo "$(swanlab_msg "   - 状态检查: ${SCRIPT_DIR}/check.sh ${RUN_DIR}" "   - Check status: ${SCRIPT_DIR}/check.sh ${RUN_DIR}")"
-echo "$(swanlab_msg "   - 旧版迁移: ${SCRIPT_DIR}/migrate.sh <旧版运行目录>" "   - Migrate an older deployment: ${SCRIPT_DIR}/migrate.sh <old-run-directory>")"
+echo "$(swanlab_msg "   - 旧版迁移: ${SCRIPT_DIR}/install.sh <旧版运行目录>" "   - Migrate an older deployment: ${SCRIPT_DIR}/install.sh <old-run-directory>")"
 echo "$(swanlab_msg "💡 Vector 当前运行 ${VECTOR_REPLICAS} 个实例；扩缩容请使用 configure.sh --vector <N>，请勿使用 --scale" "💡 Vector is running ${VECTOR_REPLICAS} instance(s). To scale, use configure.sh --vector <N>; do not use --scale.")"
 if [ "$CH_EXTERNAL" -eq 0 ]; then
   echo "$(swanlab_msg "🗒️  本机 ClickHouse 系统日志已默认关闭（崩溃日志保留 7 天）" "🗒️  System logs are disabled by default for local ClickHouse (crash logs are kept for 7 days)")"

@@ -3,12 +3,11 @@ NEW_VERSION ?=
 
 FILES := \
 	docker/docker-compose.yaml \
-	docker/install.sh \
-	docker/install-nowsl.sh \
-	docker/install-dockerhub.sh \
 	docker/upgrade.sh \
 	docker-v2/.env.example \
 	docker-v2/docker-compose.yaml \
+	docker-v2/install.sh \
+	docker-v2/migrate.sh \
 	docker-v2/upgrade.sh \
 	docker-v2/README.md \
 	docker-v2/README_EN.md \

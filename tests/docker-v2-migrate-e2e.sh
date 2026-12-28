@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# install.sh 旧版迁移端到端测试：运行真实迁移逻辑，仅模拟 Docker CLI。
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+APP="${TMP_DIR}/docker-v2"
+cp -R "${REPO_ROOT}/docker-v2" "${APP}"
+RUN_DIR="${TMP_DIR}/legacy swanlab"
+DATA_DIR="${RUN_DIR}/data"
+mkdir -p "${DATA_DIR}/postgres/data" "${DATA_DIR}/redis" "${DATA_DIR}/clickhouse/store" "${DATA_DIR}/minio/swanlab-public"
+printf 'legacy-pg-marker\n' > "${DATA_DIR}/postgres/data/PG_VERSION"
+printf 'legacy-redis-marker\n' > "${DATA_DIR}/redis/dump.rdb"
+printf 'legacy-clickhouse-marker\n' > "${DATA_DIR}/clickhouse/store/part.dat"
+printf 'legacy-minio-marker\n' > "${DATA_DIR}/minio/swanlab-public/object.bin"
+cat > "${RUN_DIR}/.env" <<'EOF'
+POSTGRES_PASSWORD=legacy-pg-pass
+CLICKHOUSE_PASSWORD=legacy-ch-pass
+MINIO_ROOT_PASSWORD=legacy-minio-pass
+DATA_PATH=./data
+EXPOSE_PORT=18080
+EOF
+cp "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.yaml"
+
+mkdir -p "${TMP_DIR}/bin"
+cat > "${TMP_DIR}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "${TMP_DIR}/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${DOCKER_CALLS:?}"
+command="${1:-}"
+shift || true
+case "${command}" in
+  info) exit 0 ;;
+  context) exit 0 ;;
+  ps)
+    pattern=""
+    for arg in "$@"; do
+      case "${arg}" in name=^/*) pattern="${arg#name=^/}" ;; esac
+    done
+    if [ -n "${pattern}" ]; then printf '%s\n' "${pattern%\$}"; fi
+    exit 0
+    ;;
+  compose)
+    joined=" $* "
+    case "${joined}" in
+      *" exec "*" redis-cli "*" DBSIZE "*) printf '3\n' ;;
+      *" exec "*" clickhouse-client "*"SELECT sum(rows)"*) printf '42\n' ;;
+      *" exec "*" clickhouse-client "*"system.tables"*) : ;;
+      *" version --short "*) printf '5.0.0\n' ;;
+      *" config --images "*) printf 'repo.swanlab.cn/self-hosted/swanlab-server:v3.7.0\n' ;;
+      *" config --services "*) printf 'vector-1\n' ;;
+      *" ps -aq "*) printf 'fake-container\n' ;;
+    esac
+    exit 0
+    ;;
+  exec)
+    joined=" $* "
+    case "${joined}" in
+      *" redis-cli "*" DBSIZE "*) printf '3\n' ;;
+      *" redis-cli "*" CONFIG GET appendonly "*)
+        if [ -f "${FAKE_REDIS_AOF_STATE:?}" ]; then printf 'appendonly\nyes\n'; else printf 'appendonly\nno\n'; fi
+        ;;
+      *" redis-cli "*" CONFIG SET appendonly yes "*) : > "${FAKE_REDIS_AOF_STATE:?}"; printf 'OK\n' ;;
+      *" redis-cli "*" INFO persistence "*)
+        if [ -f "${FAKE_REDIS_AOF_STATE:?}" ]; then
+          printf 'aof_enabled:1\naof_rewrite_in_progress:0\naof_rewrite_scheduled:0\naof_last_bgrewrite_status:ok\naof_last_write_status:ok\n'
+        else
+          printf 'aof_enabled:0\n'
+        fi
+        ;;
+      *" redis-cli "*" SAVE "*) printf 'OK\n' ;;
+      *" clickhouse-client "*"SELECT sum(rows)"*) printf '42\n' ;;
+      *" clickhouse-client "*"system.tables"*) : ;;
+    esac
+    exit 0
+    ;;
+  inspect)
+    joined=" $* "
+    case "${joined}" in
+      *".Name"*) printf '/fake-container\n' ;;
+      *".State.Status"*) printf 'running healthy\n' ;;
+      *".State.Running"*) printf 'false\n' ;;
+    esac
+    exit 0
+    ;;
+  image|stop|rm|volume|network|pull) exit 0 ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "${TMP_DIR}/bin/sleep" "${TMP_DIR}/bin/docker"
+
+export DOCKER_CALLS="${TMP_DIR}/docker.calls"
+export FAKE_REDIS_AOF_STATE="${TMP_DIR}/redis-aof-enabled"
+: > "${DOCKER_CALLS}"
+PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/install.sh" "${RUN_DIR}" -s -o \
+  || { cat "${DOCKER_CALLS}"; fail "install.sh 未完成旧版存量数据迁移"; }
+
+# 新编排与旧配置/数据都在原地就绪。
+grep -q 'docker-compose.vector.yaml' "${RUN_DIR}/docker-compose.yaml" \
+  || fail "未生成 docker-v2 主编排"
+[ -f "${RUN_DIR}/docker-compose.vector.yaml" ] || fail "未生成 Vector 编排"
+env_value() { awk -v key="$1" 'index($0, key "=") == 1 { print substr($0, length(key) + 2) }' "$2"; }
+[ "$(env_value POSTGRES_PASSWORD "${RUN_DIR}/.env")" = "legacy-pg-pass" ] \
+  || fail "未继承 PostgreSQL 密码"
+[ "$(env_value CLICKHOUSE_PASSWORD "${RUN_DIR}/.env")" = "legacy-ch-pass" ] \
+  || fail "未继承 ClickHouse 密码"
+[ "$(env_value MINIO_ROOT_PASSWORD "${RUN_DIR}/.env")" = "legacy-minio-pass" ] \
+  || fail "未继承 MinIO 密码"
+[ "$(env_value EXPOSE_PORT "${RUN_DIR}/.env")" = "18080" ] \
+  || fail "未继承旧端口"
+cmp -s "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.legacy.yaml.bak" \
+  || fail "缺少旧编排备份"
+find "${RUN_DIR}/backups" -path '*/pre-migrate-*/metadata.txt' -print -quit | grep -q . \
+  || fail "缺少迁移元数据备份"
+for marker in \
+  "data/postgres/data/PG_VERSION:legacy-pg-marker" \
+  "data/redis/dump.rdb:legacy-redis-marker" \
+  "data/clickhouse/store/part.dat:legacy-clickhouse-marker" \
+  "data/minio/swanlab-public/object.bin:legacy-minio-marker"; do
+  file=${marker%%:*}; expected=${marker#*:}
+  grep -F "${expected}" "${RUN_DIR}/${file}" >/dev/null || fail "迁移改动了存量数据: ${file}"
+done
+
+# Redis 在线开启 AOF、刷盘、停写、落盘与启动顺序均有调用证据。
+for expected in \
+  'exec swanlab-redis redis-cli --raw CONFIG SET appendonly yes' \
+  'exec swanlab-redis redis-cli --raw SAVE' \
+  'compose stop swanlab-house swanlab-server' \
+  'compose up -d'; do
+  grep -F "${expected}" "${DOCKER_CALLS}" >/dev/null || fail "迁移流程缺少关键步骤: ${expected}"
+done
+
+echo "docker-v2 legacy migration end-to-end test passed"

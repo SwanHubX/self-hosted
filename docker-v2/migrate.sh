@@ -1,11 +1,12 @@
 #!/bin/bash
-# SwanLab Self-Hosted 迁移脚本（旧版 docker → docker-v2）
+# SwanLab Self-Hosted 迁移执行器（旧版 docker → docker-v2）
 #
-# 用法: ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
-# 示例:
-#   ./migrate.sh /opt/swanlab                       # 原地迁移
-#   ./migrate.sh /opt/swanlab --to /data2/swanlab   # 复制数据到新目录并保留旧目录
-#   ./migrate.sh /opt/swanlab -o -y                 # 离线镜像且免交互确认
+# 由唯一部署入口 install.sh 识别旧版部署后调用；为兼容旧调用保留同样的参数：
+#   ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
+# 推荐入口示例：
+#   ./install.sh /opt/swanlab                       # 原地迁移
+#   ./install.sh /opt/swanlab --to /data2/swanlab   # 复制数据到新目录并保留旧目录
+#   ./install.sh /opt/swanlab -o -y                  # 通过安装入口迁移（推荐）
 #
 # 流程：
 #   校验旧部署 → 预拉镜像 → 备份配置 → 准备 Redis AOF → 停止写入并等待落盘 → 下线旧容器 → 生成新配置 → 启动并校验

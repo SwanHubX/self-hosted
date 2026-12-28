@@ -40,9 +40,30 @@ done
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 
-require_compose_v5
 [ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
+
+# 旧版部署由唯一部署入口 install.sh 完成迁移。upgrade.sh 只负责 docker-v2 升级，
+# 但仍识别旧目录并交接，避免存量用户停在无法执行命令的旧入口上。
+if [ -z "$ROLLBACK_DIR" ]; then
+  UPGRADE_DATA_PATH=$(env_get DATA_PATH "${TARGET_DIR}/.env")
+  [ -n "$UPGRADE_DATA_PATH" ] || UPGRADE_DATA_PATH="./data"
+  UPGRADE_STATE=$(detect_deployment_state "$TARGET_DIR" "$UPGRADE_DATA_PATH")
+  if [ "$UPGRADE_STATE" = "legacy" ]; then
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+      log_info "检测到旧版 Docker 部署；upgrade.sh 不直接升级旧版，请使用 ${SCRIPT_DIR}/install.sh ${TARGET_DIR} 完成存量数据迁移"
+      exit 0
+    fi
+    [ -z "$TARGET_VERSION" ] || die "旧版迁移使用 install.sh；请通过 -e 指定的 .env 设置 SWANLAB_VERSION，不能使用 upgrade.sh --version"
+    MIGRATE_INSTALL_ARGS=("$TARGET_DIR")
+    [ "$OFFLINE" -eq 0 ] || MIGRATE_INSTALL_ARGS+=(-o)
+    [ "$ASSUME_YES" -eq 0 ] || MIGRATE_INSTALL_ARGS+=(-s)
+    log_info "检测到旧版 Docker 部署，交给 install.sh 迁移；后续版本升级再使用 upgrade.sh"
+    exec bash "${SCRIPT_DIR}/install.sh" "${MIGRATE_INSTALL_ARGS[@]}"
+  fi
+fi
+
+require_compose_v5
 
 # ---------------- --rollback 分支 ----------------
 if [ -n "$ROLLBACK_DIR" ]; then

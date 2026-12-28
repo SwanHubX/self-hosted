@@ -29,9 +29,9 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ## 🚄 Quick Start
 
-### Docker-v2 Deployment (Recommended)
+### Docker-v2 Deployment (Only Entrypoint)
 
-We recommend `docker-v2` for multi-replica services with a Vector metrics pipeline and optional external data services.
+`docker-v2/install.sh` is the only deployment entrypoint for fresh installations and for migrating data from an existing legacy deployment. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,25 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, intranet deployment, and [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment).
-
-### Docker Compose Single-Instance Deployment (Legacy)
-
-Recommended for single-node deployments and small-to-medium teams. See [docker/README_EN.md](./docker/README_EN.md) and the [Docker Deployment Guide](https://docs.swanlab.cn/en/self_host/docker/deploy.html) for configuration details.
-
-```bash
-git clone https://github.com/swanhubx/self-hosted.git
-cd self-hosted/docker
-```
-
-- **Global (Docker Hub):**
-  ```bash
-  ./install-dockerhub.sh
-  ```
-- **China mainland (mirror registry):**
-  ```bash
-  ./install.sh
-  ```
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, and offline deployment. For an existing legacy deployment, pass its run directory to `install.sh`; it detects the stored data and migrates it as described in [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment). The legacy `docker/` directory no longer provides an installation entrypoint.
 
 ### Kubernetes
 
@@ -75,12 +57,10 @@ cd self-hosted/scripts
 ./pull-images.sh --v2         # pull all docker-v2 images
 ./pull-images.sh --v2 --list  # print the image list only
 ./pull-images.sh --v2 --save  # pull and save to swanlab_images.tar (for intranet deployment)
-
-./pull-images.sh              # legacy docker (fluent-bit) images
 ```
 
 - Image tags match `SWANLAB_VERSION` in `docker-v2/.env.example`; run `git pull` first so the script's image list matches the target release
-- Both `docker-v2/upgrade.sh` and the legacy `docker/upgrade.sh` pull images before restarting. If a pull fails, docker-v2 falls back to locally available images and proceeds only when all required images are present; the legacy script aborts. In both cases, running services are left untouched.
+- `docker-v2/upgrade.sh` pulls images before restarting. If a pull fails, it falls back to locally available images and proceeds only when all required images are present; running services are left untouched.
 - Load the bundle on the target host: `docker load -i swanlab_images.tar`
 
 <br>
@@ -99,23 +79,13 @@ cd docker-v2
 
 `./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
 
-### Legacy Single-Instance Deployment Upgrade
-
-Pull the latest changes and run the upgrade script in the `docker` directory to perform an in-place upgrade:
-
-```bash
-git pull
-cd docker
-./upgrade.sh
-```
-
-> 💡 **Registry migration note (when upgrading from `< v3.3.0`):** Starting with `v3.3.0`, all infrastructure and application images are hosted under `repo.swanlab.cn`. During your first upgrade from an earlier release, `upgrade.sh` will automatically update the image references in `docker-compose.yaml` and pull the new images. You can clean up legacy images afterward with `docker image prune`.
+Legacy single-instance deployments no longer upgrade through the old script. After pulling the latest repository, run `./install.sh <legacy-run-directory>` from `docker-v2`; the installation entrypoint detects the old deployment, migrates its data, and starts docker-v2. Use `./upgrade.sh` for subsequent version upgrades.
 
 <br>
 
 ## 🌟 Release Notes
 
-> 🤔 **How to upgrade from an old version**:After syncing the project repository, run `cd docker && ./upgrade.sh` to upgrade to version `v3.7.0`
+> 🤔 **How to upgrade from an old version**: legacy deployments first run `cd docker-v2 && ./install.sh <legacy-run-directory>` to migrate; docker-v2 deployments run `cd docker-v2 && ./upgrade.sh ./swanlab`
 
 **v3.7.0 (2026.12.02)**
 

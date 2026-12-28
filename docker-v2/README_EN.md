@@ -14,7 +14,7 @@
 
 `docker-v2` deploys SwanLab's self-hosted services with Docker Compose. Compared with the [legacy single-instance Docker setup](../docker/README_EN.md), it supports multiple replicas of each service, buffers metrics in Vector before writing them to ClickHouse, and can use external databases and object storage where needed.
 
-For a first deployment, start with Section 2. Sections 5, 6, and 7 cover day-to-day changes, upgrades, and migration from the legacy deployment.
+`install.sh` is the only deployment entrypoint and handles both fresh installations and migration of existing legacy data. Start a first deployment with Section 2. Sections 5, 6, and 7 cover day-to-day changes, docker-v2 upgrades, and legacy migration.
 
 ## Table of Contents
 
@@ -46,7 +46,7 @@ If free space is below the recommendation, the first interactive installation as
 
 > **Note**: `docker-v2/` is a template directory. Do not run `docker compose up -d` here. Use `install.sh` to generate a run directory (default `./swanlab`).
 
-The commands `install.sh`, `configure.sh`, `check.sh`, `upgrade.sh`, and `migrate.sh` run from the repository's `docker-v2/` directory. Run `docker compose` commands from the run directory (default `./swanlab`).
+The commands `install.sh`, `configure.sh`, `check.sh`, and `upgrade.sh` run from the repository's `docker-v2/` directory. Run `docker compose` commands from the run directory (default `./swanlab`).
 
 ### 2.1 Install
 
@@ -59,6 +59,8 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
+Before installing, `install.sh` identifies the target directory. An empty directory, or one containing only empty data directories, goes through a fresh installation. A recognized legacy `docker/` deployment enters stored-data migration. An existing docker-v2 deployment is directed to `upgrade.sh`. Persistent database files without recognizable legacy orchestration files, or an unrecognized Compose file, cause installation to stop so new credentials cannot overwrite or fail to open existing data.
+
 **Parameters:**
 
 | Parameter               | Default     | Description                                                                                                    |
@@ -67,8 +69,10 @@ cd self-hosted/docker-v2
 | `-d <path>`             | `./data`    | Data directory (relative to the run directory, or absolute)                                                    |
 | `-p <port>`             | `8000`      | Gateway port                                                                                                   |
 | `-s`                    | off         | Skip prompts and confirmation of an existing configuration. Data services follow the connection variables in `.env`; with no `.env`, all services run locally |
+| `-y, --yes`             | off         | Skip confirmation like `-s`; explicitly confirms execution for legacy migration                                               |
 | `-e, --env-file <file>` | auto        | Read the specified `.env` for this installation and keep the original file; the final configuration is written to the run directory. Without this option, the script looks for `docker-v2/.env`, an existing `.env` in the run directory, then `.env.example` |
 | `-o, --offline`         | off         | Intranet mode: skip `pull` and verify that all required images are available locally                           |
+| `--to <new directory>`  | off         | Legacy migration only: copy data to a new directory and keep the old one; without it, migrate in place and retain the old settings |
 
 In a non-interactive terminal (CI or a pipe, for example), the script automatically skips questions and confirmation. Use `-e` when you need to identify the configuration explicitly, or `-s` when you want to skip prompts and trust the current `.env`.
 
@@ -232,15 +236,17 @@ The upgrade script and Compose templates come from the current `self-hosted` wor
 
 This section explains how to migrate a legacy `docker/` (fluent-bit) deployment to `docker-v2`. The migration stops the legacy deployment and starts the new stack, so service is interrupted during the process. Run it in a maintenance window and notify anyone using the deployment in advance.
 
-- **Scope**: the legacy containers must be running and healthy. Automatic migration only supports moving from an all-local legacy deployment to an all-local docker-v2 deployment; if the legacy deployment already uses external databases or object storage, automatic migration is not supported. If you need external services, first run `migrate.sh` to migrate in place, then use `configure.sh` to switch to them.
+- **Scope**: the legacy containers must be running and healthy. Automatic migration only supports moving from an all-local legacy deployment to an all-local docker-v2 deployment; if the legacy deployment already uses external databases or object storage, automatic migration is not supported. If you need external services, first run `install.sh` to migrate in place, then use `configure.sh` to switch to it.
 - **Argument**: pass the **run directory** created by the legacy installer, usually `swanlab`, which contains `.env`, `docker-compose.yaml`, and `data/`. Do not pass the `docker/` template directory in the repository.
 - **Redis persistence conversion**: the script runs `CONFIG GET appendonly` while the legacy instance is online. For an RDB-only instance, it enables AOF online and waits for the initial rewrite before downtime. After stopping House/server, it runs `SAVE`. Once the new stack starts, it checks the Redis DB0 key count to prevent an empty-database startup. The initial rewrite can increase disk I/O and memory usage; use a maintenance window and reserve sufficient resources.
 - **Rollback boundary**: migration backups contain configuration files only, with no PostgreSQL, ClickHouse, MinIO, or Redis data snapshots. Starting the new stack may run database migrations, and AOF may be enabled on Redis. Restoring the legacy compose/.env files does not undo those changes or restore database schemas, data, or Redis persistence settings. If you may need to roll back, prepare the relevant data backups and verify that the legacy version can use them.
 
 ```bash
-./migrate.sh <path_to_swanlab>                            # in-place migration (database files stay in place)
-./migrate.sh <path_to_swanlab>  --to <new_swanlab_path>   # migrate to a new directory (copies data, keeps the old directory)
+./install.sh <path_to_swanlab>                            # in-place migration (database files stay in place)
+./install.sh <path_to_swanlab>  --to <new_swanlab_path>   # migrate to a new directory (copies data, keeps the old directory)
 ```
+
+Migration keeps the legacy run directory's `.env`, port, and data path, so it cannot be combined with `-e`, `-d`, or `-p`. `upgrade.sh <legacy-run-directory> --check` reports the legacy deployment and points to this command; running `upgrade.sh <legacy-run-directory>` directly also hands off to `install.sh` for migration. Use `upgrade.sh` for later version upgrades only after migration completes.
 
 After confirming that the new deployment is stable and that you no longer need the data in the legacy volumes, delete them:
 
