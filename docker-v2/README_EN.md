@@ -245,7 +245,7 @@ This section explains how to move an existing Docker deployment to the current d
 ./migrate.sh <path_to_swanlab>  --to <new_swanlab_path>   # migrate to a new directory (copies data, keeps the old directory)
 ```
 
-Migration keeps the existing run directory's `.env`, port, and data path. `install.sh <run-directory>` aborts safely and points to `migrate.sh`. If `upgrade.sh <run-directory>` detects that migration is needed, it also aborts and points to the migration command; with `--check`, it only reports the next operation. Use `upgrade.sh` to update the service after migration completes.
+Migration keeps the existing run directory's `.env`, port, and data path. `install.sh` aborts safely and points to `migrate.sh`. If `upgrade.sh` detects that migration is needed, it also aborts and points to the migration command; with `--check`, it only reports the next operation. Use `upgrade.sh` to update the service after migration completes.
 
 After confirming that the new deployment is stable and that you no longer need the data in the legacy volumes, delete them:
 

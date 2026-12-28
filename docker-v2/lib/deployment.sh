@@ -36,6 +36,28 @@ compose_is_legacy_docker() {
   grep -q 'swanlab-fluentbit' "$1" 2>/dev/null
 }
 
+# 自动查找运行目录。优先当前目录及其 swanlab 子目录，再检查脚本目录附近的常见目录。
+# 返回第一个包含 .env 和可识别 Compose 文件的绝对路径。
+discover_deployment_dir() {
+  local wanted="${1:-any}" root candidate state
+  local here parent grandparent
+  here=$(pwd -P)
+  parent=$(cd "$here/.." 2>/dev/null && pwd -P) || parent="$here"
+  grandparent=$(cd "$parent/.." 2>/dev/null && pwd -P) || grandparent="$parent"
+  local -a roots=("$here" "$parent" "$grandparent")
+  for root in "${roots[@]}"; do
+    for candidate in "$root" "$root/swanlab"; do
+      [ -f "$candidate/.env" ] && [ -f "$candidate/docker-compose.yaml" ] || continue
+      state=$(detect_deployment_state "$candidate" "$(env_get DATA_PATH "$candidate/.env")")
+      if [ "$wanted" = any ] || [ "$state" = "$wanted" ]; then
+        (cd "$candidate" && pwd -P)
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
 # 输出 fresh | legacy | v2 | data-only | unknown。
 # 存在编排文件时绝不回退成 fresh，防止安装脚本覆盖无法识别的存量部署。
 detect_deployment_state() {

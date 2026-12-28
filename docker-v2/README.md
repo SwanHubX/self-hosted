@@ -245,7 +245,7 @@ SwanLab 依赖的 PostgreSQL、Redis、ClickHouse 和 S3 可以分别使用本�
 ./migrate.sh <path_to_swanlab>  --to <new_swanlab_path>   # 跨目录迁移（自动拷贝数据，旧目录保留）
 ```
 
-迁移沿用现有运行目录的 `.env`、端口和数据目录。`install.sh <运行目录>` 会安全中止并提示 `migrate.sh`。`upgrade.sh <运行目录>` 检测到需要迁移时也会中止并提示迁移命令；加 `--check` 时只报告下一步操作。迁移完成后，使用 `upgrade.sh` 更新服务。
+迁移沿用现有运行目录的 `.env`、端口和数据目录。`install.sh` 会安全中止并提示 `migrate.sh`。`upgrade.sh` 检测到需要迁移时也会中止并提示迁移命令；加 `--check` 时只报告下一步操作。迁移完成后，使用 `upgrade.sh` 更新服务。
 
 确认新部署稳定运行，并且不再需要旧版遗留数据卷中的数据后，可以执行以下命令删除它们：
 

@@ -28,9 +28,9 @@ ASSUME_YES=0
 
 usage() {
   cat <<'EOF'
-用法: ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
+用法: ./migrate.sh [运行目录] [--to <新目录>] [--offline|-o] [--yes|-y]
 
-  <旧 swanlab 运行目录>  必填：旧版部署的运行目录（需包含 .env 与 docker-compose.yaml）
+  [运行目录]              可选：未传入时自动查找，交互终端找不到时提示输入
   --to <目录>            将数据复制到新目录并保留旧目录（默认原地迁移）
   -o, --offline          离线模式：跳过拉取，仅检查本地镜像
   -y, --yes              跳过交互确认
@@ -65,9 +65,12 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$LEGACY_DIR" ]; then
-  log_err "请指定旧版运行目录"
-  usage
-  exit 1
+  LEGACY_DIR=$(discover_deployment_dir legacy || true)
+  if [ -z "$LEGACY_DIR" ] && [ -t 0 ]; then
+    read -r -p "未自动找到运行目录，请输入旧部署运行目录: " LEGACY_DIR
+  fi
+  [ -n "$LEGACY_DIR" ] || { log_err "未找到可迁移的运行目录。请在交互终端输入路径，或以参数传入运行目录"; usage; exit 1; }
+  log_info "已找到待迁移运行目录: ${LEGACY_DIR}"
 fi
 
 echo "${bold}===== SwanLab Self-Hosted 旧版迁移（docker → docker-v2）=====${reset}"

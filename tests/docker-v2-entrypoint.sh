@@ -69,6 +69,10 @@ state_of() {
   ' _ "${APP}" "$1" "${2:-./data}"
 }
 
+discover_state() {
+  (cd "$1" && bash -c 'source "$1/lib/common.sh"; discover_deployment_dir "$2"' _ "${APP}" "${2:-any}")
+}
+
 echo "== 1. 识别空目录、旧版部署、docker-v2、仅存量数据与未知编排 =="
 FRESH="${TMP_DIR}/fresh"
 mkdir -p "${FRESH}"
@@ -96,6 +100,13 @@ EMPTY_DATA="${TMP_DIR}/empty-data"
 mkdir -p "${EMPTY_DATA}/data/postgres/data"
 printf 'DATA_PATH=./data\n' > "${EMPTY_DATA}/.env"
 [ "$(state_of "${EMPTY_DATA}")" = "fresh" ] || fail "空数据目录和仅 .env 不应被误判为存量数据"
+
+echo "== 1b. 从 docker-v2 工作目录自动发现运行目录 =="
+DISCOVER_ROOT="${TMP_DIR}/workspace/docker-v2"
+mkdir -p "${DISCOVER_ROOT}"
+cp -R "${LEGACY}" "${DISCOVER_ROOT}/swanlab"
+[ "$(discover_state "${DISCOVER_ROOT}" legacy)" = "$(cd "${DISCOVER_ROOT}/swanlab" && pwd -P)" ] \
+  || fail "未从 docker-v2 工作目录找到旧版运行目录"
 
 echo "== 2. install.sh 对旧版目录安全中止并提示显式迁移 =="
 MIGRATE_CAPTURE="${TMP_DIR}/install-migrate.args"

@@ -17,7 +17,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-TARGET_DIR="swanlab"
+TARGET_DIR=""
 CHECK_ONLY=0
 ROLLBACK_DIR=""
 TARGET_VERSION=""
@@ -37,6 +37,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#POSITIONAL[@]} -gt 0 ] && TARGET_DIR="${POSITIONAL[0]}"
+if [ -z "$TARGET_DIR" ]; then
+  TARGET_DIR=$(discover_deployment_dir v2 || discover_deployment_dir legacy || true)
+  if [ -z "$TARGET_DIR" ] && [ -t 0 ]; then
+    read -r -p "未自动找到运行目录，请输入已部署的运行目录: " TARGET_DIR
+  fi
+  [ -n "$TARGET_DIR" ] || die "未找到已部署的运行目录。请在交互终端输入路径，或以参数传入运行目录"
+  log_info "已找到运行目录: ${TARGET_DIR}"
+fi
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 
