@@ -2,7 +2,7 @@
 # SwanLab Self-Hosted 迁移执行器（旧版 docker → docker-v2）
 #
 # v1 → v2 存量迁移的显式入口：
-#   ./migrate.sh <旧 swanlab 运行目录> [--to <新目录>] [--offline|-o] [--yes|-y]
+#   ./migrate.sh [旧 swanlab 运行目录] [--to <新目录>] [--offline|-o] [--yes|-y]
 # 示例：
 #   ./migrate.sh /opt/swanlab                       # 原地迁移
 #   ./migrate.sh /opt/swanlab --to /data2/swanlab   # 复制数据到新目录并保留旧目录
@@ -65,12 +65,16 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$LEGACY_DIR" ]; then
-  LEGACY_DIR=$(discover_deployment_dir legacy || true)
-  if [ -z "$LEGACY_DIR" ] && [ -t 0 ]; then
-    read -r -p "未自动找到运行目录，请输入旧部署运行目录: " LEGACY_DIR
+  if LEGACY_DIR=$(discover_deployment_dir legacy); then
+    log_info "已找到待迁移运行目录: ${LEGACY_DIR}"
+  else
+    discovery_status=$?
+    [ "$discovery_status" -ne 2 ] || die "自动发现到多个旧版运行目录，请通过位置参数明确指定其中一个"
+    if [ -t 0 ]; then
+      read -r -p "未自动找到运行目录，请输入旧部署运行目录: " LEGACY_DIR
+    fi
+    [ -n "$LEGACY_DIR" ] || { log_err "未找到可迁移的运行目录。请在交互终端输入路径，或以参数传入运行目录"; usage; exit 1; }
   fi
-  [ -n "$LEGACY_DIR" ] || { log_err "未找到可迁移的运行目录。请在交互终端输入路径，或以参数传入运行目录"; usage; exit 1; }
-  log_info "已找到待迁移运行目录: ${LEGACY_DIR}"
 fi
 
 echo "${bold}===== SwanLab Self-Hosted 旧版迁移（docker → docker-v2）=====${reset}"

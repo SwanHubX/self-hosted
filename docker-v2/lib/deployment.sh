@@ -1,6 +1,10 @@
 #!/bin/bash
 # 部署与存量数据识别（由 lib/common.sh 加载）
 
+# 以脚本仓库为锚点解析默认部署位置，避免行为取决于调用者的当前目录。
+DEPLOYMENT_SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+DEPLOYMENT_REPO_ROOT=$(cd "${DEPLOYMENT_SCRIPT_DIR}/.." && pwd -P)
+
 # 解析运行目录使用的数据根目录。相对路径始终相对于运行目录。
 resolve_deployment_data_root() {
   local run_dir="$1" data_path="${2:-./data}"
@@ -36,26 +40,36 @@ compose_is_legacy_docker() {
   grep -q 'swanlab-fluentbit' "$1" 2>/dev/null
 }
 
-# 自动查找运行目录。优先当前目录及其 swanlab 子目录，再检查脚本目录附近的常见目录。
-# 返回第一个包含 .env 和可识别 Compose 文件的绝对路径。
+# 查找唯一的默认运行目录。
+# 搜索范围只包括 docker-v2/swanlab、仓库根目录/swanlab 与旧 Docker 默认目录 docker/swanlab。
+# 0 表示唯一匹配，1 表示无匹配，2 表示多个匹配。歧义时列出所有候选并要求调用者显式选择。
 discover_deployment_dir() {
-  local wanted="${1:-any}" root candidate state
-  local here parent grandparent
-  here=$(pwd -P)
-  parent=$(cd "$here/.." 2>/dev/null && pwd -P) || parent="$here"
-  grandparent=$(cd "$parent/.." 2>/dev/null && pwd -P) || grandparent="$parent"
-  local -a roots=("$here" "$parent" "$grandparent")
-  for root in "${roots[@]}"; do
-    for candidate in "$root" "$root/swanlab"; do
-      [ -f "$candidate/.env" ] && [ -f "$candidate/docker-compose.yaml" ] || continue
-      state=$(detect_deployment_state "$candidate" "$(env_get DATA_PATH "$candidate/.env")")
-      if [ "$wanted" = any ] || [ "$state" = "$wanted" ]; then
-        (cd "$candidate" && pwd -P)
-        return 0
-      fi
-    done
+  local wanted="${1:-any}" candidate state resolved
+  local -a candidates=(
+    "${DEPLOYMENT_SCRIPT_DIR}/swanlab"
+    "${DEPLOYMENT_REPO_ROOT}/swanlab"
+    "${DEPLOYMENT_REPO_ROOT}/docker/swanlab"
+  )
+  local -a matches=()
+
+  for candidate in "${candidates[@]}"; do
+    [ -f "${candidate}/.env" ] && [ -f "${candidate}/docker-compose.yaml" ] || continue
+    state=$(detect_deployment_state "$candidate" "$(env_get DATA_PATH "${candidate}/.env")")
+    case "$state" in legacy|v2) ;; *) continue ;; esac
+    [ "$wanted" = any ] || [ "$state" = "$wanted" ] || continue
+    resolved=$(cd "$candidate" && pwd -P) || continue
+    matches+=("$resolved")
   done
-  return 1
+
+  case "${#matches[@]}" in
+    0) return 1 ;;
+    1) printf '%s\n' "${matches[0]}"; return 0 ;;
+    *)
+      printf '发现多个匹配的运行目录，请显式指定路径：\n' >&2
+      printf '  %s\n' "${matches[@]}" >&2
+      return 2
+      ;;
+  esac
 }
 
 # 输出 fresh | legacy | v2 | data-only | unknown。

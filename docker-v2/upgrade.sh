@@ -1,7 +1,8 @@
 #!/bin/bash
 # SwanLab Self-Hosted（docker-v2）升级脚本
 #
-# 用法: ./upgrade.sh [运行目录(默认 ./swanlab)] [选项]
+# 用法: ./upgrade.sh [运行目录] [选项]
+#   运行目录省略时，仅在仓库约定位置找到唯一 docker-v2 部署后才自动选择。
 #   (默认)              预拉镜像 → 备份配置 → 更新模板 → 重启服务 → 等待就绪
 #   --check             仅执行升级前检查（版本、磁盘、配置与容器状态），不做修改
 #   --version X.Y.Z     指定目标版本（默认取模板 .env.example 中的 SWANLAB_VERSION）
@@ -38,9 +39,20 @@ while [ $# -gt 0 ]; do
 done
 [ ${#POSITIONAL[@]} -gt 0 ] && TARGET_DIR="${POSITIONAL[0]}"
 if [ -z "$TARGET_DIR" ]; then
-  TARGET_DIR=$(discover_deployment_dir v2 || discover_deployment_dir legacy || true)
-  if [ -z "$TARGET_DIR" ] && [ -t 0 ]; then
-    read -r -p "未自动找到运行目录，请输入已部署的运行目录: " TARGET_DIR
+  if TARGET_DIR=$(discover_deployment_dir v2); then
+    :
+  else
+    discovery_status=$?
+    [ "$discovery_status" -ne 2 ] || die "自动发现到多个 docker-v2 运行目录，请通过位置参数明确指定其中一个"
+    if TARGET_DIR=$(discover_deployment_dir legacy); then
+      :
+    else
+      discovery_status=$?
+      [ "$discovery_status" -ne 2 ] || die "自动发现到多个旧版运行目录，请通过位置参数明确指定其中一个"
+      if [ -t 0 ]; then
+        read -r -p "未自动找到运行目录，请输入已部署的运行目录: " TARGET_DIR
+      fi
+    fi
   fi
   [ -n "$TARGET_DIR" ] || die "未找到已部署的运行目录。请在交互终端输入路径，或以参数传入运行目录"
   log_info "已找到运行目录: ${TARGET_DIR}"

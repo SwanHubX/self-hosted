@@ -46,7 +46,7 @@ If free space is below the recommendation, the first interactive installation as
 
 > **Note**: `docker-v2/` is a template directory. Do not run `docker compose up -d` here. Use `install.sh` to generate a run directory (default `./swanlab`).
 
-The commands `install.sh`, `configure.sh`, `check.sh`, and `upgrade.sh` run from the repository's `docker-v2/` directory. Run `docker compose` commands from the run directory (default `./swanlab`).
+The commands `install.sh`, `configure.sh`, `check.sh`, and `upgrade.sh` run from the repository's `docker-v2/` directory. Run `docker compose` commands from the run directory (default `./swanlab`). If the path is omitted from `migrate.sh` or `upgrade.sh`, discovery checks only `docker-v2/swanlab`, the repository-root `swanlab`, and the legacy default `docker/swanlab`. It proceeds only for one matching deployment, reports all matches when ambiguous, and does not depend on the current working directory.
 
 ### 2.1 Install
 
@@ -236,7 +236,7 @@ The upgrade script and Compose templates come from the current `self-hosted` wor
 This section explains how to move an existing Docker deployment to the current deployment setup. Migration stops the existing services and starts the new stack, so access is interrupted. Run it in a maintenance window and notify anyone using the deployment in advance.
 
 - **Scope**: the legacy containers must be running and healthy. Migration only supports moving from an all-local legacy deployment to an all-local docker-v2 deployment; if the legacy deployment already uses external databases or object storage, automatic migration is not supported. If you need external services, first run `migrate.sh` to migrate in place, then use `configure.sh` to switch to it.
-- **Argument**: pass the **run directory** created by the legacy installer, usually `swanlab`, which contains `.env`, `docker-compose.yaml`, and `data/`. Do not pass the `docker/` template directory in the repository.
+- **Argument**: the run directory is optional when one legacy deployment exists in the documented repository locations. If there are multiple matches, pass the **run directory** created by the legacy installer, containing `.env`, `docker-compose.yaml`, and `data/`. Do not pass the `docker/` template directory in the repository.
 - **Redis persistence conversion**: the script runs `CONFIG GET appendonly` while the legacy instance is online. For an RDB-only instance, it enables AOF online and waits for the initial rewrite before downtime. After stopping House/server, it runs `SAVE`. Once the new stack starts, it checks the Redis DB0 key count to prevent an empty-database startup. The initial rewrite can increase disk I/O and memory usage; use a maintenance window and reserve sufficient resources.
 - **Rollback boundary**: migration backups contain configuration files only, with no PostgreSQL, ClickHouse, MinIO, or Redis data snapshots. Starting the new stack may run database migrations, and AOF may be enabled on Redis. Restoring the legacy compose/.env files does not undo those changes or restore database schemas, data, or Redis persistence settings. If you may need to roll back, prepare the relevant data backups and verify that the legacy version can use them.
 

@@ -14,6 +14,7 @@ fail() {
 # 在独立副本中运行真实入口脚本，只替换迁移执行器，便于观察入口如何分派。
 APP="${TMP_DIR}/app"
 cp -R "${REPO_ROOT}/docker-v2" "${APP}"
+cp "${APP}/migrate.sh" "${APP}/migrate-real.sh"
 cat > "${APP}/migrate.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "${MIGRATE_CAPTURE:?}"
@@ -101,12 +102,36 @@ mkdir -p "${EMPTY_DATA}/data/postgres/data"
 printf 'DATA_PATH=./data\n' > "${EMPTY_DATA}/.env"
 [ "$(state_of "${EMPTY_DATA}")" = "fresh" ] || fail "空数据目录和仅 .env 不应被误判为存量数据"
 
-echo "== 1b. 从 docker-v2 工作目录自动发现运行目录 =="
-DISCOVER_ROOT="${TMP_DIR}/workspace/docker-v2"
-mkdir -p "${DISCOVER_ROOT}"
-cp -R "${LEGACY}" "${DISCOVER_ROOT}/swanlab"
-[ "$(discover_state "${DISCOVER_ROOT}" legacy)" = "$(cd "${DISCOVER_ROOT}/swanlab" && pwd -P)" ] \
-  || fail "未从 docker-v2 工作目录找到旧版运行目录"
+echo "== 1b. 从脚本仓库锚点发现唯一部署，不依赖当前目录 =="
+REPO_ROOT_FOR_APP="$(dirname "${APP}")"
+mkdir -p "${APP}/swanlab" "${REPO_ROOT_FOR_APP}/docker/swanlab"
+make_v2 "${APP}/swanlab"
+cp -R "${LEGACY}/." "${REPO_ROOT_FOR_APP}/docker/swanlab/"
+DISCOVERED_V2=$(cd "${TMP_DIR}" && discover_state "${TMP_DIR}" v2)
+[ "${DISCOVERED_V2}" = "$(cd "${APP}/swanlab" && pwd -P)" ] \
+  || fail "从其他工作目录未能定位脚本仓库内的唯一 v2 部署"
+DISCOVERED_LEGACY=$(cd "${TMP_DIR}" && discover_state "${TMP_DIR}" legacy)
+[ "${DISCOVERED_LEGACY}" = "$(cd "${REPO_ROOT_FOR_APP}/docker/swanlab" && pwd -P)" ] \
+  || fail "未能从旧版默认目录定位唯一 legacy 部署"
+
+echo "== 1c. 多个同类型候选必须报歧义，不得选第一个 =="
+mkdir -p "${REPO_ROOT_FOR_APP}/swanlab"
+make_v2 "${REPO_ROOT_FOR_APP}/swanlab"
+if (cd "${TMP_DIR}" && discover_state "${TMP_DIR}" v2) >"${TMP_DIR}/ambiguous.out" 2>&1; then
+  fail "多个 v2 候选时发现函数应失败"
+fi
+grep -F "${APP}/swanlab" "${TMP_DIR}/ambiguous.out" >/dev/null || fail "歧义提示未列出第一个候选"
+grep -F "${REPO_ROOT_FOR_APP}/swanlab" "${TMP_DIR}/ambiguous.out" >/dev/null || fail "歧义提示未列出第二个候选"
+upgrade_ambiguous_output=$(cd "${TMP_DIR}" && bash "${APP}/upgrade.sh" --check 2>&1) \
+  && fail "upgrade.sh 遇到多个 v2 候选时应中止"
+grep -F "多个 docker-v2 运行目录" <<<"${upgrade_ambiguous_output}" >/dev/null \
+  || fail "upgrade.sh 未说明 v2 候选存在歧义"
+
+make_legacy "${APP}/swanlab"
+migrate_ambiguous_output=$(cd "${TMP_DIR}" && bash "${APP}/migrate-real.sh" 2>&1) \
+  && fail "migrate.sh 遇到多个旧版候选时应中止"
+grep -F "多个旧版运行目录" <<<"${migrate_ambiguous_output}" >/dev/null \
+  || fail "migrate.sh 未说明旧版候选存在歧义"
 
 echo "== 2. install.sh 对旧版目录安全中止并提示显式迁移 =="
 MIGRATE_CAPTURE="${TMP_DIR}/install-migrate.args"

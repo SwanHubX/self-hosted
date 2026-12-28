@@ -46,7 +46,7 @@
 
 > **注意**：`docker-v2/` 是模板目录，请勿直接在此执行 `docker compose up -d`。请通过 `install.sh` 生成运行目录（默认 `./swanlab`）。
 
-后文的 `install.sh`、`configure.sh`、`check.sh` 和 `upgrade.sh` 都在仓库的 `docker-v2/` 目录执行；`docker compose` 命令则在运行目录（默认 `./swanlab`）执行。
+后文的 `install.sh`、`configure.sh`、`check.sh` 和 `upgrade.sh` 都在仓库的 `docker-v2/` 目录执行；`docker compose` 命令则在运行目录（默认 `./swanlab`）执行。`migrate.sh` 和 `upgrade.sh` 省略运行目录时，只会检查 `docker-v2/swanlab`、仓库根目录 `swanlab` 与旧版默认目录 `docker/swanlab`。只有唯一匹配时才会自动选择；多个匹配时请显式传入路径。自动发现不依赖当前工作目录。
 
 ### 2.1 执行安装
 
@@ -236,7 +236,7 @@ SwanLab 依赖的 PostgreSQL、Redis、ClickHouse 和 S3 可以分别使用本�
 本节说明如何把已有的 Docker 部署迁移到当前部署方式。迁移会停止现有服务并启动新服务，期间会中断访问；请在维护窗口执行，并提前通知正在使用的用户。
 
 - **适用范围**：旧版容器必须运行正常。迁移仅支持从旧版全本机部署迁移到 docker-v2 全本机部署；如果旧版已经使用外接数据库或对象存储，则不支持自动迁移。如需外接，请先执行 `migrate.sh` 原地迁移，再用 `configure.sh` 切换外接配置。
-- **参数**：传入旧版实例安装时生成的**运行目录**，一般是 `swanlab`，其中包含 `.env`、`docker-compose.yaml` 和 `data/`。不要传入仓库中的 `docker/` 模板目录。
+- **参数**：运行目录可省略，脚本会在上文列出的仓库约定位置查找唯一旧版部署。多个匹配时必须显式传入旧版实例安装时生成的**运行目录**，其中包含 `.env`、`docker-compose.yaml` 和 `data/`。不要传入仓库中的 `docker/` 模板目录。
 - **Redis 持久化转换**：脚本会在旧实例在线时执行 `CONFIG GET appendonly`。对于只使用 RDB 的实例，脚本会在停机前在线启用 AOF，并等待初始 rewrite 完成。停止 House/server 后，脚本执行 `SAVE`；新栈启动后，脚本会检查 Redis DB0 的键数，避免以空库启动。初始 rewrite 可能增加磁盘 I/O 和内存占用，请在维护窗口执行并预留资源。
 - **回滚边界**：迁移备份只包含配置文件，不包含 PostgreSQL、ClickHouse、MinIO 或 Redis 数据快照。新栈启动后可能执行数据库迁移，Redis 也可能启用 AOF。恢复旧 compose/.env 不会撤销这些变化，也不会还原数据库结构、数据或 Redis 持久化配置。需要回退时，请准备对应的数据备份，并确认旧版本可以使用这些数据。
 

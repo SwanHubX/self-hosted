@@ -31,7 +31,7 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ### Docker-v2 Fresh Deployment
 
-Starting with 3.7.0, run deployment commands from `docker-v2`: use `install.sh` for a fresh deployment, `migrate.sh` to move an existing Docker deployment, and `upgrade.sh` to update a deployed service. The scripts find the run directory automatically. Migration stops the existing services, so schedule a maintenance window first. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
+Starting with 3.7.0, run deployment commands from `docker-v2`: use `install.sh` for a fresh deployment, `migrate.sh` to move an existing Docker deployment, and `upgrade.sh` to update a deployed service. When the run directory is omitted, migration and upgrade search the repository's documented locations and proceed only when one matching deployment is found. If there are multiple matches, pass the intended path explicitly. Migration stops the existing services, so schedule a maintenance window first. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -79,13 +79,13 @@ cd docker-v2
 
 `./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
 
-Existing Docker deployments must be migrated first. After pulling the latest repository, run `./migrate.sh` from `docker-v2` during a maintenance window. Use `./upgrade.sh` for subsequent version upgrades.
+Existing Docker deployments must be migrated first. After pulling the latest repository, run `./migrate.sh` from `docker-v2` during a maintenance window. If discovery finds multiple legacy deployments, pass the intended run-directory path. Use `./upgrade.sh` for subsequent version upgrades, passing a path when discovery is ambiguous.
 
 <br>
 
 ## 🌟 Release Notes
 
-> 🤔 **Deployment commands**: run `cd docker-v2 && ./install.sh` for a fresh deployment, `cd docker-v2 && ./migrate.sh <run-directory>` to migrate an existing deployment, or `cd docker-v2 && ./upgrade.sh ./swanlab` to update a deployed service. The scripts find the run directory automatically.
+> 🤔 **Deployment commands**: run `cd docker-v2 && ./install.sh` for a fresh deployment, `cd docker-v2 && ./migrate.sh [run-directory]` to migrate an existing deployment, or `cd docker-v2 && ./upgrade.sh [run-directory]` to update a deployed service. Omitted paths are resolved only when a unique matching deployment is found in the documented repository locations.
 
 **v3.7.0 (2026.12.02)**
 
