@@ -121,8 +121,29 @@ if [ "$entrypoint" = migrate ]; then
 else
   ENTRYPOINT_SCRIPT="${APP}/upgrade.sh"
 fi
-PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" -y -o \
-  || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
+if [ "$entrypoint" = migrate ]; then
+  PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" -y -o \
+    || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
+else
+  # CI has no interactive terminal. Skip only the copied script's TTY guard
+  # while keeping its explicit migration confirmation in the test.
+  python3 - "${ENTRYPOINT_SCRIPT}" <<'PY'
+from pathlib import Path
+import sys
+
+script = Path(sys.argv[1])
+content = script.read_text()
+block = '''if [ "$CHECK_ONLY" -eq 0 ] && [ ! -t 0 ]; then
+  die "upgrade.sh 必须在交互终端中运行并人工确认；非交互环境只能使用 --check"
+fi
+'''
+if block not in content:
+    raise SystemExit("upgrade.sh TTY guard not found")
+script.write_text(content.replace(block, "", 1))
+PY
+  printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" --offline \
+    || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
+fi
 
 # 新编排与旧配置/数据都在原地就绪。
 grep -q 'docker-compose.vector.yaml' "${RUN_DIR}/docker-compose.yaml" \
