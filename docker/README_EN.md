@@ -11,6 +11,6 @@ The legacy single-instance deployment under `docker/` is no longer maintained. I
   ./upgrade.sh /path/to/old-swanlab
   ```
 
-  When `upgrade.sh` detects a legacy deployment, it asks for confirmation and migrates it in place to the docker-v2 version in this checkout. For non-interactive runs, add `--yes`. Review the [migration prerequisites and rollback limits](../docker-v2/README_EN.md#7-migrating-deployments-from-before-370) before upgrading.
+  When `upgrade.sh` detects a legacy deployment, it asks for manual confirmation and migrates it in place to the docker-v2 version in this checkout. A production upgrade must run in an interactive terminal, and confirmation cannot be bypassed in a non-interactive run. Before upgrading, review the legacy-version notes in [Upgrade and rollback](../docker-v2/README_EN.md#upgrade-and-rollback).
 
 The legacy files retained here exist only for detection, migration, and compatibility with existing installations. They are not a deployment entrypoint.
