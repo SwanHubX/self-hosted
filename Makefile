@@ -6,7 +6,6 @@ FILES := \
 	docker-v2/.env.example \
 	docker-v2/docker-compose.yaml \
 	docker-v2/install.sh \
-	docker-v2/migrate.sh \
 	docker-v2/upgrade.sh \
 	docker-v2/README.md \
 	docker-v2/README_EN.md \
@@ -37,6 +36,6 @@ bump: check
 			-e 's/update_version "$(OLD_VERSION)"/update_version "$(NEW_VERSION)"/g' \
 			-e 's/可升级至 `v$(OLD_VERSION)`/可升级至 `v$(NEW_VERSION)`/g' \
 			-e 's/upgrade to version `v$(OLD_VERSION)`/upgrade to version `v$(NEW_VERSION)`/g' \
-			"$$f" && rm -f "$$f.bak"; \
+			"$$f" && rm -f "$$f.bak" || exit 1; \
 	done
 	@echo "Done. Review changes with: git diff"
