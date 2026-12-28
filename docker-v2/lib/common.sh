@@ -203,11 +203,11 @@ require_project_name_free() {
     if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
       log_err "An existing deployment is already using the project name swanlab: container ${FOREIGN_CONTAINER} (directory: ${FOREIGN_WD})"
       log_err "Two swanlab deployments cannot run side by side on the same machine because they will conflict over ports and containers."
-      log_err "To migrate an older deployment, run ./install.sh <old-directory>. Alternatively, run docker compose down in the old directory and try again."
+      log_err "To migrate an older deployment, explicitly run ./migrate.sh <old-directory> during a maintenance window. Alternatively, run docker compose down in the old directory and try again."
     else
       log_err "检测到已有部署正在使用项目名 swanlab：容器 ${FOREIGN_CONTAINER}（目录: ${FOREIGN_WD}）"
       log_err "同一台机器不能并行运行两套 swanlab 部署，否则会导致端口和容器冲突。"
-      log_err "如需从旧版迁移请使用 ./install.sh <旧目录>；或先在旧目录执行 docker compose down 后重试。"
+      log_err "如需从旧版迁移请在维护窗口明确执行 ./migrate.sh <旧目录>；或先在旧目录执行 docker compose down 后重试。"
     fi
     exit 1
   fi

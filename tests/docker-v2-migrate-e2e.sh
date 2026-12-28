@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh 旧版迁移端到端测试：运行真实迁移逻辑，仅模拟 Docker CLI。
+# migrate.sh 旧版迁移端到端测试：运行真实迁移逻辑，仅模拟 Docker CLI。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -99,8 +99,8 @@ chmod +x "${TMP_DIR}/bin/sleep" "${TMP_DIR}/bin/docker"
 export DOCKER_CALLS="${TMP_DIR}/docker.calls"
 export FAKE_REDIS_AOF_STATE="${TMP_DIR}/redis-aof-enabled"
 : > "${DOCKER_CALLS}"
-PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/install.sh" "${RUN_DIR}" -s -o \
-  || { cat "${DOCKER_CALLS}"; fail "install.sh 未完成旧版存量数据迁移"; }
+PATH="${TMP_DIR}/bin:${PATH}" bash "${APP}/migrate.sh" "${RUN_DIR}" -y -o \
+  || { cat "${DOCKER_CALLS}"; fail "migrate.sh 未完成旧版存量数据迁移"; }
 
 # 新编排与旧配置/数据都在原地就绪。
 grep -q 'docker-compose.vector.yaml' "${RUN_DIR}/docker-compose.yaml" \
@@ -113,6 +113,14 @@ env_value() { awk -v key="$1" 'index($0, key "=") == 1 { print substr($0, length
   || fail "未继承 ClickHouse 密码"
 [ "$(env_value MINIO_ROOT_PASSWORD "${RUN_DIR}/.env")" = "legacy-minio-pass" ] \
   || fail "未继承 MinIO 密码"
+[ "$(env_value SERVER_REPLICAS "${RUN_DIR}/.env")" = "1" ] \
+  || fail "迁移后的 Server 默认副本数不是 1"
+[ "$(env_value AUTH_REPLICAS "${RUN_DIR}/.env")" = "1" ] \
+  || fail "迁移后的 Auth 默认副本数不是 1"
+[ "$(env_value HOUSE_REPLICAS "${RUN_DIR}/.env")" = "1" ] \
+  || fail "迁移后的 House 默认副本数不是 1"
+[ "$(env_value NEXT_REPLICAS "${RUN_DIR}/.env")" = "1" ] \
+  || fail "迁移后的 Next 默认副本数不是 1"
 [ "$(env_value EXPOSE_PORT "${RUN_DIR}/.env")" = "18080" ] \
   || fail "未继承旧端口"
 cmp -s "${REPO_ROOT}/docker/docker-compose.yaml" "${RUN_DIR}/docker-compose.legacy.yaml.bak" \

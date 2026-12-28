@@ -97,22 +97,15 @@ mkdir -p "${EMPTY_DATA}/data/postgres/data"
 printf 'DATA_PATH=./data\n' > "${EMPTY_DATA}/.env"
 [ "$(state_of "${EMPTY_DATA}")" = "fresh" ] || fail "空数据目录和仅 .env 不应被误判为存量数据"
 
-echo "== 2. install.sh 对旧版目录直接发起原地或跨目录迁移 =="
+echo "== 2. install.sh 对旧版目录安全中止并提示显式迁移 =="
 MIGRATE_CAPTURE="${TMP_DIR}/install-migrate.args"
 export MIGRATE_CAPTURE
 : > "${MIGRATE_CAPTURE}"
-env SWANLAB_SCRIPT_LANG=zh bash "${APP}/install.sh" "${LEGACY}" -s -o >/dev/null \
-  || fail "install.sh 未将旧版部署交给迁移执行器"
-grep -Fx "${LEGACY}" "${MIGRATE_CAPTURE}" >/dev/null || fail "install.sh 未传入旧版运行目录"
-grep -Fx -- "--offline" "${MIGRATE_CAPTURE}" >/dev/null || fail "install.sh 未传递离线模式"
-grep -Fx -- "--yes" "${MIGRATE_CAPTURE}" >/dev/null || fail "install.sh 未传递免确认选项"
-
-: > "${MIGRATE_CAPTURE}"
-TO_DIR="${TMP_DIR}/new swanlab"
-env SWANLAB_SCRIPT_LANG=zh bash "${APP}/install.sh" "${LEGACY}" --to "${TO_DIR}" -s >/dev/null \
-  || fail "install.sh 未支持旧版跨目录迁移"
-grep -Fx -- "--to" "${MIGRATE_CAPTURE}" >/dev/null || fail "跨目录迁移缺少 --to"
-grep -Fx "${TO_DIR}" "${MIGRATE_CAPTURE}" >/dev/null || fail "跨目录迁移目标未传递"
+install_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/install.sh" "${LEGACY}" -s -o 2>&1) \
+  && fail "install.sh 应拒绝旧版部署，即使使用免交互选项"
+grep -E "will not stop|不会停止|不會停止" <<<"${install_output}" >/dev/null || fail "install.sh 未说明旧服务不会被停止"
+grep -F "migrate.sh ${LEGACY}" <<<"${install_output}" >/dev/null || fail "install.sh 未提示显式迁移命令"
+[ ! -s "${MIGRATE_CAPTURE}" ] || fail "install.sh 不应调用迁移执行器"
 
 echo "== 3. install.sh 不覆盖 docker-v2、未知编排或独立存量数据 =="
 assert_install_rejects() {
@@ -129,18 +122,21 @@ assert_install_rejects "${UNKNOWN}" "Unrecognized docker-compose.yaml"
 assert_install_rejects "${DATA_ONLY}" "Existing data"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "拒绝分支不应调用迁移"
 
-echo "== 4. upgrade.sh 将旧版部署交给唯一安装入口；--check 只报告不执行 =="
+echo "== 4. upgrade.sh 对旧版部署中止并提示显式迁移；--check 只报告 =="
 : > "${MIGRATE_CAPTURE}"
-env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o -y >/dev/null \
-  || fail "upgrade.sh 未将旧版部署交给 install.sh 迁移"
-grep -Fx -- "--offline" "${MIGRATE_CAPTURE}" >/dev/null || fail "upgrade.sh 未保留离线选项"
-grep -Fx -- "--yes" "${MIGRATE_CAPTURE}" >/dev/null || fail "upgrade.sh 未保留免确认选项"
+upgrade_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o -y 2>&1) \
+  && fail "upgrade.sh 应拒绝旧版部署，即使使用免交互选项"
+grep -E "will not stop|不会停止|不會停止" <<<"${upgrade_output}" >/dev/null \
+  || fail "upgrade.sh 未说明不会自动停止或迁移服务"
+grep -F "migrate.sh" <<<"${upgrade_output}" >/dev/null || fail "upgrade.sh 未提示显式迁移命令"
+grep -F "legacy space" <<<"${upgrade_output}" >/dev/null || fail "upgrade.sh 未传递旧版运行目录"
+[ ! -s "${MIGRATE_CAPTURE}" ] || fail "upgrade.sh 不应调用迁移执行器"
 
 : > "${MIGRATE_CAPTURE}"
 check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1) \
   || fail "upgrade.sh --check 不应修改旧版部署"
 grep -F "旧版" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未明确报告旧版部署"
-grep -F "install.sh" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未给出安装入口"
+grep -F "migrate.sh" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未给出迁移入口"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "upgrade.sh --check 不应调用迁移"
 
 echo "docker-v2 deployment entrypoint tests passed"

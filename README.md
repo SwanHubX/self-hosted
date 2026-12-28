@@ -29,9 +29,9 @@ SwanLab 私有化部署方案，支持 Docker Compose、Kubernetes 及纯离线�
 
 ## 🚄 快速部署
 
-### Docker-v2 部署（唯一入口）
+### Docker-v2 部署（新部署）
 
-`docker-v2/install.sh` 是唯一的部署入口：全新安装、已有旧版部署的数据迁移都从这里开始。docker-v2 支持业务服务多副本、Vector 指标管道，数据层可按需外接。
+`docker-v2/install.sh` 用于全新部署。v1 到 v2 的存量迁移由 `docker-v2/migrate.sh` 单独执行，迁移会停止旧服务，请先安排维护窗口。docker-v2 支持业务服务多副本、Vector 指标管道，数据层可按需外接。
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,7 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、外接数据库、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)；已有旧版部署时，把原运行目录传给 `install.sh`，脚本会识别存量数据并迁移，见 [迁移说明](./docker-v2/README.md#7-旧版-docker-部署实例迁移)。旧版 `docker/` 不再提供安装入口。
+安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、外接数据库、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)；已有旧版部署请按 [迁移说明](./docker-v2/README.md#7-旧版-docker-部署实例迁移) 明确执行 `migrate.sh`。旧版 `docker/` 不再提供安装入口。
 
 ### Kubernetes 部署
 
@@ -79,13 +79,13 @@ cd docker-v2
 
 `./swanlab` 为默认运行目录，安装时自定义请替换。升级会短暂中断服务，支持 `--check` 预检与 `--rollback` 回滚，详见 [docker-v2/README.md](./docker-v2/README.md#6-升级与回滚)。
 
-旧版单实例部署不再通过旧脚本升级。拉取最新仓库后，在 `docker-v2` 目录执行 `./install.sh <旧版运行目录>`，由安装入口识别旧部署、迁移存量数据并启动 docker-v2；迁移完成后的版本升级使用 `./upgrade.sh`。
+旧版单实例部署不再通过旧脚本升级。拉取最新仓库后，在维护窗口从 `docker-v2` 目录执行 `./migrate.sh <旧版运行目录>`。迁移完成后的版本升级使用 `./upgrade.sh`。
 
 <br>
 
 ## 🌟 版本更新日志
 
-> 🤔**如何从旧版本升级**：旧版部署先执行 `cd docker-v2 && ./install.sh <旧版运行目录>` 完成迁移；docker-v2 部署执行 `cd docker-v2 && ./upgrade.sh ./swanlab` 升级
+> 🤔**如何从旧版本升级**：旧版部署先在维护窗口执行 `cd docker-v2 && ./migrate.sh <旧版运行目录>`；docker-v2 部署执行 `cd docker-v2 && ./upgrade.sh ./swanlab` 升级
 
 **v3.7.0 (2026.12.02)**
 

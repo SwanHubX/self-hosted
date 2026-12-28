@@ -29,9 +29,9 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ## 🚄 Quick Start
 
-### Docker-v2 Deployment (Only Entrypoint)
+### Docker-v2 Fresh Deployment
 
-`docker-v2/install.sh` is the only deployment entrypoint for fresh installations and for migrating data from an existing legacy deployment. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
+`docker-v2/install.sh` is for fresh deployments. Migration from v1 to v2 uses the separate `docker-v2/migrate.sh` command, which stops the legacy services. Schedule a maintenance window before running it. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,7 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, and offline deployment. For an existing legacy deployment, pass its run directory to `install.sh`; it detects the stored data and migrates it as described in [migration of existing deployments](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment). The legacy `docker/` directory no longer provides an installation entrypoint.
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, and offline deployment. For an existing legacy deployment, follow the [migration guide](./docker-v2/README_EN.md#7-migrating-a-legacy-docker-deployment) and run `migrate.sh` explicitly during a maintenance window. The legacy `docker/` directory no longer provides an installation entrypoint.
 
 ### Kubernetes
 
@@ -79,13 +79,13 @@ cd docker-v2
 
 `./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
 
-Legacy single-instance deployments no longer upgrade through the old script. After pulling the latest repository, run `./install.sh <legacy-run-directory>` from `docker-v2`; the installation entrypoint detects the old deployment, migrates its data, and starts docker-v2. Use `./upgrade.sh` for subsequent version upgrades.
+Legacy single-instance deployments no longer upgrade through the old script. After pulling the latest repository, run `./migrate.sh <legacy-run-directory>` from `docker-v2` during a maintenance window. Use `./upgrade.sh` for subsequent version upgrades.
 
 <br>
 
 ## 🌟 Release Notes
 
-> 🤔 **How to upgrade from an old version**: legacy deployments first run `cd docker-v2 && ./install.sh <legacy-run-directory>` to migrate; docker-v2 deployments run `cd docker-v2 && ./upgrade.sh ./swanlab`
+> 🤔 **How to upgrade from an old version**: legacy deployments first run `cd docker-v2 && ./migrate.sh <legacy-run-directory>` during a maintenance window; docker-v2 deployments run `cd docker-v2 && ./upgrade.sh ./swanlab`
 
 **v3.7.0 (2026.12.02)**
 
