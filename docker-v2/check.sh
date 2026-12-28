@@ -8,13 +8,14 @@
 # 退出码: 0 = 通过（允许有警告）；1 = 存在异常；2 = 运行目录不存在
 set -o pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd "${SCRIPT_DIR}/.." && pwd)
 # shellcheck source=lib/common.sh
-source "${SCRIPT_DIR}/lib/common.sh"
+source "${SCRIPT_DIR}/lib/common.sh" || exit 1
 
 if [ $# -eq 0 ]; then
   CHECK_DIRS=()
-  for candidate in "${SCRIPT_DIR}/docker-v2/swanlab" "${SCRIPT_DIR}/docker/swanlab"; do
+  for candidate in "${REPO_ROOT}/docker-v2/swanlab" "${REPO_ROOT}/docker/swanlab"; do
     [ -d "$candidate" ] || continue
     CHECK_DIRS+=("$candidate")
   done
