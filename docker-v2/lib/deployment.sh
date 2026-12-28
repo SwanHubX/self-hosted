@@ -96,3 +96,21 @@ detect_deployment_state() {
     printf '%s\n' fresh
   fi
 }
+
+validate_legacy_deployment() {
+  local dir="$1" env_file="$1/.env" compose="$1/docker-compose.yaml" svc key
+  { [ -f "$env_file" ] && [ -f "$compose" ]; } \
+    || die "${dir} 不是有效的旧版运行目录（缺少 .env 或 docker-compose.yaml）"
+
+  grep -q 'swanlab-fluentbit' "$compose" \
+    || die "未在 ${compose} 中检测到可迁移的 Docker 部署；如果该运行目录已经完成迁移，请使用 upgrade.sh 更新服务"
+
+  for svc in postgres redis clickhouse minio; do
+    grep -qE "^  ${svc}:" "$compose" \
+      || die "旧版 docker-compose.yaml 缺少 ${svc} 服务，migrate.sh 仅支持数据服务全部本机部署的环境，详见 docker-v2/README.md"
+  done
+
+  for key in POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD; do
+    [ -n "$(env_get "$key" "$env_file")" ] || die "旧版 .env 缺少必要密码配置（${key}），无法迁移"
+  done
+}

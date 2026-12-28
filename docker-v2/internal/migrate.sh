@@ -94,17 +94,8 @@ confirm_or_die() {
 # ---------------- 1. 检查旧版目录 ----------------
 LEGACY_COMPOSE="${LEGACY_DIR}/docker-compose.yaml"
 LEGACY_ENV="${LEGACY_DIR}/.env"
-{ [ -f "$LEGACY_ENV" ] && [ -f "$LEGACY_COMPOSE" ]; } \
-  || die "${LEGACY_DIR} 不是有效的旧版运行目录（缺少 .env 或 docker-compose.yaml）"
+validate_legacy_deployment "$LEGACY_DIR"
 LEGACY_ABS=$(cd "$LEGACY_DIR" && pwd -P)
-
-grep -q 'swanlab-fluentbit' "$LEGACY_COMPOSE" \
-  || die "未在 ${LEGACY_COMPOSE} 中检测到可迁移的 Docker 部署；如果该运行目录已经完成迁移，请使用 upgrade.sh 更新服务"
-
-for svc in postgres redis clickhouse minio; do
-  grep -qE "^  ${svc}:" "$LEGACY_COMPOSE" \
-    || die "旧版 docker-compose.yaml 缺少 ${svc} 服务，migrate.sh 仅支持数据服务全部本机部署的环境，详见 docker-v2/README.md"
-done
 
 # 读取旧版凭据与配置
 PG_PASS=$(env_get POSTGRES_PASSWORD "$LEGACY_ENV")
@@ -113,8 +104,6 @@ MINIO_PASS=$(env_get MINIO_ROOT_PASSWORD "$LEGACY_ENV")
 DATA_PATH_V=$(env_get DATA_PATH "$LEGACY_ENV"); [ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
 DATA_PATH_V="${DATA_PATH_V%/}"
 EXPOSE_PORT_V=$(env_get EXPOSE_PORT "$LEGACY_ENV"); [ -z "$EXPOSE_PORT_V" ] && EXPOSE_PORT_V="8000"
-{ [ -n "$PG_PASS" ] && [ -n "$CH_PASS" ] && [ -n "$MINIO_PASS" ]; } \
-  || die "旧版 .env 缺少必要密码配置（POSTGRES_PASSWORD / CLICKHOUSE_PASSWORD / MINIO_ROOT_PASSWORD），无法迁移"
 
 # 读取版本号
 LEGACY_VERSION=$(grep -oE 'swanlab-server:v[0-9]+\.[0-9]+\.[0-9]+' "$LEGACY_COMPOSE" | head -1 | sed 's/.*:v//')

@@ -49,6 +49,9 @@ services:
     container_name: swanlab-fluentbit
   postgres:
     image: postgres:16.1
+  redis: {}
+  clickhouse: {}
+  minio: {}
 EOF
 }
 
@@ -197,6 +200,16 @@ echo "== 4. upgrade.sh 对旧版部署要求交互确认并自动迁移；--chec
 grep -F '"${SCRIPT_DIR}/internal/migrate.sh" "${MIGRATE_ARGS[@]}"' "${APP}/upgrade.sh" >/dev/null \
   || fail "upgrade.sh 未调用迁移执行器"
 
+cat >> "${APP}/lib/common.sh" <<'EOF'
+docker() {
+  case "$*" in
+    "compose version --short") echo "${TEST_COMPOSE_VERSION:-5.0.0}" ;;
+    info) return "${TEST_DOCKER_STATUS:-0}" ;;
+    *) return 1 ;;
+  esac
+}
+EOF
+
 # 旧版 .env 不包含 docker-v2 新变量，升级入口应先授权再直接分派迁移。
 # 使用 --yes 覆盖已确认的非交互路径，迁移执行器会捕获参数并返回成功。
 : > "${MIGRATE_CAPTURE}"
@@ -210,6 +223,21 @@ if grep -F "SWANLAB_VERSION 不能为空" "${TMP_DIR}/upgrade-legacy-confirmed.o
 fi
 
 : > "${MIGRATE_CAPTURE}"
+assert_legacy_check_fails() {
+  local expected="$1" output
+  if output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1); then
+    fail "旧版预检应失败: ${expected}"
+  fi
+  grep -F "$expected" <<<"$output" >/dev/null || fail "预检未报告 ${expected}: ${output}"
+}
+mv "${LEGACY}/.env" "${LEGACY}/.env.orig"
+assert_legacy_check_fails "缺少 .env"
+grep -v '^MINIO_ROOT_PASSWORD=' "${LEGACY}/.env.orig" > "${LEGACY}/.env"
+assert_legacy_check_fails "MINIO_ROOT_PASSWORD"
+mv "${LEGACY}/.env.orig" "${LEGACY}/.env"
+TEST_COMPOSE_VERSION=2.0.0 assert_legacy_check_fails "docker compose >= v5.0"
+TEST_DOCKER_STATUS=1 assert_legacy_check_fails "无法连接 Docker"
+
 check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1) \
   || fail "upgrade.sh --check 不应修改旧版部署"
 grep -F "3.7.0 之前" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未明确报告旧版部署"

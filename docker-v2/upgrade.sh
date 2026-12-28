@@ -71,6 +71,9 @@ if [ -z "$ROLLBACK_DIR" ]; then
   UPGRADE_STATE=$(detect_deployment_state "$TARGET_DIR" "$UPGRADE_DATA_PATH")
   if [ "$UPGRADE_STATE" = "legacy" ]; then
     if [ "$CHECK_ONLY" -eq 1 ]; then
+      validate_legacy_deployment "$TARGET_DIR"
+      require_compose_v5
+      docker info >/dev/null 2>&1 || die "无法连接 Docker，请检查 Docker 服务是否运行及当前用户权限"
       log_info "检测到 3.7.0 之前部署的版本；正式升级时会先迁移到 docker-v2。迁移会停止服务"
       exit 0
     fi
