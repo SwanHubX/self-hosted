@@ -77,9 +77,9 @@ cd docker-v2
 ./upgrade.sh /path/to/swanlab
 ```
 
-Schedule a maintenance window. Replace `/path/to/swanlab` with the existing run directory. See [upgrade and rollback](./docker-v2/README_EN.md#6-upgrade-and-rollback).
+Schedule a maintenance window. Replace `/path/to/swanlab` with the existing run directory. See [upgrade and rollback](./docker-v2/README_EN.md#upgrade-and-rollback).
 
-For deployments from before 3.7.0, `upgrade.sh` prompts for confirmation and migrates in place. Non-interactive runs require `--yes`. Review the [migration prerequisites](./docker-v2/README_EN.md#7-migrating-deployments-from-before-370) first.
+For deployments from before 3.7.0, `upgrade.sh` prompts for manual confirmation and migrates in place. Production upgrades must run in an interactive terminal, and confirmation cannot be bypassed in a non-interactive run. Review the legacy-version notes in [upgrade and rollback](./docker-v2/README_EN.md#upgrade-and-rollback) first.
 
 <br>
 
