@@ -166,7 +166,8 @@ grep -F "upgrade.sh ${LEGACY}" <<<"${install_output}" >/dev/null || fail "instal
 echo "== 3. install.sh 不覆盖 docker-v2、未知编排或独立存量数据 =="
 assert_install_rejects() {
   local dir="$1" expected="$2" output
-  if output=$(env LC_ALL=en_US.UTF-8 bash "${APP}/install.sh" "${dir}" -s -o 2>&1); then
+  shift 2
+  if output=$(env LC_ALL=en_US.UTF-8 bash "${APP}/install.sh" "${dir}" -s -o "$@" 2>&1); then
     fail "install.sh 应拒绝 ${dir}"
   fi
   grep -F "${expected}" <<<"${output}" >/dev/null || fail "拒绝 ${dir} 时缺少提示: ${expected}；实际输出: ${output}"
@@ -175,7 +176,20 @@ assert_install_rejects() {
 : > "${MIGRATE_CAPTURE}"
 assert_install_rejects "${V2}" "upgrade.sh"
 assert_install_rejects "${UNKNOWN}" "Unrecognized docker-compose.yaml"
+# 数据目录检查在环境检查之后，仅在安装测试副本中跳过 Docker 依赖。
+cp "${APP}/lib/common.sh" "${TMP_DIR}/common.orig"
+cat >> "${APP}/lib/common.sh" <<'EOF'
+require_docker() { :; }
+require_compose_v5() { :; }
+require_project_name_free() { :; }
+resolve_docker_socket_path() { DOCKER_SOCKET_PATH=/var/run/docker.sock; }
+EOF
 assert_install_rejects "${DATA_ONLY}" "Existing data"
+assert_install_rejects "${FRESH}" "Existing data" -d "${DATA_ONLY}/data"
+printf 'DATA_PATH=../data-only/data/\n' > "${TMP_DIR}/seed.env"
+assert_install_rejects "${FRESH}" "Existing data" --env-file "${TMP_DIR}/seed.env"
+[ ! -e "${FRESH}/.env" ] || fail "存量数据检查应早于配置写入"
+mv "${TMP_DIR}/common.orig" "${APP}/lib/common.sh"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "拒绝分支不应调用迁移"
 
 echo "== 4. upgrade.sh 对旧版部署要求交互确认并自动迁移；--check 只报告 =="

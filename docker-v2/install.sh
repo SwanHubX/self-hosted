@@ -52,26 +52,20 @@ fi
 echo "${bold}$(swanlab_msg "===== SwanLab Self-Hosted（docker-v2）安装 =====" "===== SwanLab Self-Hosted (docker-v2) Installation =====")${reset}"
 
 # ---- 0. 识别目标目录：全新安装或已有部署 ----
-STATE_DATA_PATH="$DATA_PATH"
-if [ "$DATA_PATH_SET" -eq 0 ] && [ -f "${RUN_DIR}/.env" ]; then
-  SEEDED_DATA_PATH=$(env_get DATA_PATH "${RUN_DIR}/.env")
-  [ -z "$SEEDED_DATA_PATH" ] || STATE_DATA_PATH="$SEEDED_DATA_PATH"
+if [ -e "${RUN_DIR}/docker-compose.yaml" ] || [ -L "${RUN_DIR}/docker-compose.yaml" ]; then
+  DEPLOYMENT_STATE=$(detect_deployment_state "$RUN_DIR")
+  case "$DEPLOYMENT_STATE" in
+    legacy)
+      die "$(swanlab_msg "检测到旧版 Docker 部署。install.sh 只用于全新部署，不会停止或迁移现有服务。请在维护窗口明确执行：${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}" "Legacy Docker deployment detected. install.sh is for fresh deployments and will not stop or migrate existing services. During a maintenance window, explicitly run: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}")"
+      ;;
+    v2)
+      die "$(swanlab_msg "${RUN_DIR} 已是 docker-v2 运行目录，请使用 upgrade.sh 升级；install.sh 不会覆盖已有部署" "${RUN_DIR} is already a docker-v2 run directory. Use upgrade.sh to upgrade; install.sh will not overwrite an existing deployment.")"
+      ;;
+    unknown)
+      die "$(swanlab_msg "${RUN_DIR} 中存在无法识别的 docker-compose.yaml；为避免覆盖存量部署，安装已中止" "Unrecognized docker-compose.yaml in ${RUN_DIR}; installation stopped to avoid overwriting an existing deployment.")"
+      ;;
+  esac
 fi
-DEPLOYMENT_STATE=$(detect_deployment_state "$RUN_DIR" "$STATE_DATA_PATH")
-case "$DEPLOYMENT_STATE" in
-  legacy)
-    die "$(swanlab_msg "检测到旧版 Docker 部署。install.sh 只用于全新部署，不会停止或迁移现有服务。请在维护窗口明确执行：${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}" "Legacy Docker deployment detected. install.sh is for fresh deployments and will not stop or migrate existing services. During a maintenance window, explicitly run: ${SCRIPT_DIR}/upgrade.sh ${RUN_DIR}")"
-    ;;
-  v2)
-    die "$(swanlab_msg "${RUN_DIR} 已是 docker-v2 运行目录，请使用 upgrade.sh 升级；install.sh 不会覆盖已有部署" "${RUN_DIR} is already a docker-v2 run directory. Use upgrade.sh to upgrade; install.sh will not overwrite an existing deployment.")"
-    ;;
-  unknown)
-    die "$(swanlab_msg "${RUN_DIR} 中存在无法识别的 docker-compose.yaml；为避免覆盖存量部署，安装已中止" "Unrecognized docker-compose.yaml in ${RUN_DIR}; installation stopped to avoid overwriting an existing deployment.")"
-    ;;
-  data-only)
-    die "$(swanlab_msg "在 ${STATE_DATA_PATH} 检测到存量数据，但 ${RUN_DIR} 缺少可识别的旧版部署文件。为避免新凭据无法打开既有数据库或遗漏 Redis 持久化转换，安装已中止；请恢复原 .env 与 docker-compose.yaml 后重试" "Existing data was found at ${STATE_DATA_PATH}, but ${RUN_DIR} has no recognizable legacy deployment files. Installation stopped to avoid opening existing databases with new credentials or skipping the Redis persistence conversion. Restore the original .env and docker-compose.yaml, then retry.")"
-    ;;
-esac
 # ---- 1. 环境检查 ----
 require_docker
 require_compose_v5
@@ -245,6 +239,12 @@ else
   log_info "$(swanlab_msg "免交互模式：数据服务默认全部本机部署" "Non-interactive mode: all data services will be deployed locally by default")"
 fi
 
+# 所有输入来源都已解析完毕，写入配置前检查最终数据目录。
+DISK_CHECK_PATH=$(resolve_deployment_data_root "$RUN_DIR" "$DATA_PATH")
+if deployment_data_root_has_data "$DISK_CHECK_PATH"; then
+  die "$(swanlab_msg "在 ${DATA_PATH} 检测到存量数据，但 ${RUN_DIR} 缺少可识别的旧版部署文件。为避免新凭据无法打开既有数据库或遗漏 Redis 持久化转换，安装已中止；请恢复原 .env 与 docker-compose.yaml 后重试" "Existing data was found at ${DATA_PATH}, but ${RUN_DIR} has no recognizable legacy deployment files. Installation stopped to avoid opening existing databases with new credentials or skipping the Redis persistence conversion. Restore the original .env and docker-compose.yaml, then retry.")"
+fi
+
 if [ "$PREPARE_EXTERNAL" -eq 1 ]; then
   [ ! -e "${SCRIPT_DIR}/.env" ] || die "$(swanlab_msg "配置文件已存在: ${SCRIPT_DIR}/.env，请修改该文件后重新执行 install.sh" "Configuration file already exists: ${SCRIPT_DIR}/.env. Edit it and run install.sh again.")"
   cp "$ENV_TEMPLATE" "${SCRIPT_DIR}/.env" || die "$(swanlab_msg "创建 ${SCRIPT_DIR}/.env 失败" "Failed to create ${SCRIPT_DIR}/.env")"
@@ -261,10 +261,6 @@ if [ "$PREPARE_EXTERNAL" -eq 1 ]; then
 fi
 
 # ---- 3.5 磁盘空间检查 ----
-case "$DATA_PATH" in
-  /*) DISK_CHECK_PATH="$DATA_PATH" ;;
-  *)  DISK_CHECK_PATH="${RUN_DIR}/${DATA_PATH}" ;;
-esac
 DISK_VECTOR=$(vector_replicas "$ENV_FILE")
 if [ "$SKIP_INPUT" -eq 0 ]; then
   DISK_PER_VECTOR=$(awk -v b="$VECTOR_BUFFER_MAX_SIZE" 'BEGIN { g = int((b * 4 + 1073741823) / 1073741824); print (g < 1 ? 1 : g) }')
