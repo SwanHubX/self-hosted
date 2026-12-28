@@ -79,7 +79,7 @@ cd docker-v2
 
 `./swanlab` is the default run directory — replace it if you installed elsewhere. The upgrade briefly interrupts service; use `--check` for a dry run and `--rollback` to revert (see [docker-v2/README_EN.md](./docker-v2/README_EN.md)).
 
-Existing Docker deployments must be migrated first. After pulling the latest repository, run `./migrate.sh` from `docker-v2` during a maintenance window. If discovery finds multiple legacy deployments, pass the intended run-directory path. Use `./upgrade.sh` for subsequent version upgrades, passing a path when discovery is ambiguous.
+Deployments from versions before 3.7.0 must first be migrated to docker-v2. After pulling the latest repository, run `./migrate.sh` from `docker-v2` during a maintenance window. If discovery finds multiple legacy deployments, pass the intended run-directory path. Use `./upgrade.sh` for subsequent version upgrades, passing a path when discovery is ambiguous.
 
 <br>
 

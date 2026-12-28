@@ -63,17 +63,25 @@ echo "${bold}===== SwanLab Self-Hosted（docker-v2）升级 =====${reset}"
 [ "$CHECK_ONLY" -eq 0 ] || [ -z "$ROLLBACK_DIR" ] || die "--check 与 --rollback 不能同时使用"
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 
-# upgrade.sh 只负责 docker-v2 升级。检测到旧版部署时中止，要求用户显式执行迁移脚本。
+# 3.7.0 之前版本通过 migrate.sh 迁移到 docker-v2，再继续升级。
+MIGRATE_LEGACY=0
 if [ -z "$ROLLBACK_DIR" ]; then
   UPGRADE_DATA_PATH=$(env_get DATA_PATH "${TARGET_DIR}/.env")
   [ -n "$UPGRADE_DATA_PATH" ] || UPGRADE_DATA_PATH="./data"
   UPGRADE_STATE=$(detect_deployment_state "$TARGET_DIR" "$UPGRADE_DATA_PATH")
   if [ "$UPGRADE_STATE" = "legacy" ]; then
     if [ "$CHECK_ONLY" -eq 1 ]; then
-      log_info "检测到旧版 Docker 部署；upgrade.sh 不会停止或迁移服务。请在维护窗口明确执行 ${SCRIPT_DIR}/migrate.sh ${TARGET_DIR}"
+      log_info "检测到 3.7.0 之前部署的版本；正式升级时会先迁移到 docker-v2。迁移会停止服务"
       exit 0
     fi
-    die "检测到旧版 Docker 部署；upgrade.sh 不会停止或迁移服务。请在维护窗口明确执行 ${SCRIPT_DIR}/migrate.sh ${TARGET_DIR}"
+    if [ "$ASSUME_YES" -eq 0 ] && [ ! -t 0 ]; then
+      die "检测到 3.7.0 之前部署的版本，迁移会停止服务；非交互环境请显式添加 --yes 确认"
+    fi
+    if [ "$ASSUME_YES" -eq 0 ]; then
+      read -r -p "检测到 3.7.0 之前部署的版本。此次更新会先迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
+      [[ "$CONFIRM_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
+    fi
+    MIGRATE_LEGACY=1
   fi
 fi
 
@@ -242,8 +250,20 @@ require_docker
 
 # ---------------- 确认 ----------------
 if [ "$ASSUME_YES" -eq 0 ]; then
-  read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
+  if [ "$MIGRATE_LEGACY" -eq 1 ]; then
+    read -r -p "此次更新会将 3.7.0 之前版本迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM
+  else
+    read -r -p "升级将拉取镜像并重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
+  fi
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
+fi
+
+if [ "$MIGRATE_LEGACY" -eq 1 ]; then
+  MIGRATE_ARGS=("$TARGET_DIR" --yes)
+  [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
+  log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
+  "${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
+  exit 0
 fi
 
 # ---------------- 1. 提前拉取目标版本镜像 ----------------

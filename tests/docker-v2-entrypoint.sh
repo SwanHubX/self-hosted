@@ -18,7 +18,7 @@ cp "${APP}/migrate.sh" "${APP}/migrate-real.sh"
 cat > "${APP}/migrate.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >> "${MIGRATE_CAPTURE:?}"
-printf '%s\n' -- >> "${MIGRATE_CAPTURE:?}"
+printf '%s\n' '---' >> "${MIGRATE_CAPTURE:?}"
 EOF
 chmod +x "${APP}/migrate.sh"
 
@@ -158,21 +158,22 @@ assert_install_rejects "${UNKNOWN}" "Unrecognized docker-compose.yaml"
 assert_install_rejects "${DATA_ONLY}" "Existing data"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "拒绝分支不应调用迁移"
 
-echo "== 4. upgrade.sh 对旧版部署中止并提示显式迁移；--check 只报告 =="
+echo "== 4. upgrade.sh 对旧版部署要求交互确认并自动迁移；--check 只报告 =="
 : > "${MIGRATE_CAPTURE}"
-upgrade_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o -y 2>&1) \
-  && fail "upgrade.sh 应拒绝旧版部署，即使使用免交互选项"
-grep -E "will not stop|不会停止|不會停止" <<<"${upgrade_output}" >/dev/null \
-  || fail "upgrade.sh 未说明不会自动停止或迁移服务"
-grep -F "migrate.sh" <<<"${upgrade_output}" >/dev/null || fail "upgrade.sh 未提示显式迁移命令"
-grep -F "legacy space" <<<"${upgrade_output}" >/dev/null || fail "upgrade.sh 未传递旧版运行目录"
-[ ! -s "${MIGRATE_CAPTURE}" ] || fail "upgrade.sh 不应调用迁移执行器"
+if env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o >"${TMP_DIR}/upgrade-noninteractive.out" 2>&1; then
+  fail "upgrade.sh 非交互检测到旧版部署时应退出"
+fi
+grep -F -- "--yes" "${TMP_DIR}/upgrade-noninteractive.out" >/dev/null || fail "upgrade.sh 未说明非交互迁移需要确认"
+[ ! -s "${MIGRATE_CAPTURE}" ] || fail "非交互升级不应调用迁移执行器"
+
+grep -F '"${SCRIPT_DIR}/migrate.sh" "${MIGRATE_ARGS[@]}"' "${APP}/upgrade.sh" >/dev/null \
+  || fail "upgrade.sh 未调用迁移执行器"
 
 : > "${MIGRATE_CAPTURE}"
 check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1) \
   || fail "upgrade.sh --check 不应修改旧版部署"
-grep -F "旧版" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未明确报告旧版部署"
-grep -F "migrate.sh" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未给出迁移入口"
+grep -F "3.7.0 之前" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未明确报告旧版部署"
+grep -F "docker-v2" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未报告将迁移到 docker-v2"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "upgrade.sh --check 不应调用迁移"
 
 echo "docker-v2 deployment entrypoint tests passed"

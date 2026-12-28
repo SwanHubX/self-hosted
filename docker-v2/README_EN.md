@@ -24,7 +24,7 @@ Choose a command by the task: run `install.sh` for a fresh deployment, `migrate.
 - [4. Environment Variables](#4-environment-variables)
 - [5. Daily Operations and Scaling](#5-daily-operations-and-scaling)
 - [6. Upgrade and Rollback](#6-upgrade-and-rollback)
-- [7. Migrating an Existing Docker Deployment](#7-migrating-an-existing-docker-deployment)
+- [7. Migrating Deployments from Before 3.7.0](#7-migrating-deployments-from-before-370)
 
 ---
 
@@ -231,9 +231,9 @@ The upgrade script and Compose templates come from the current `self-hosted` wor
 
 ---
 
-## 7. Migrating an Existing Docker Deployment
+## 7. Migrating Deployments from Before 3.7.0
 
-This section explains how to move an existing Docker deployment to the current deployment setup. Migration stops the existing services and starts the new stack, so access is interrupted. Run it in a maintenance window and notify anyone using the deployment in advance.
+This section explains migration as part of upgrading deployments from before 3.7.0 to the current docker-v2 setup. Migration stops the existing services and starts the new stack, so access is interrupted. Run it in a maintenance window and notify anyone using the deployment in advance.
 
 - **Scope**: the legacy containers must be running and healthy. Migration only supports moving from an all-local legacy deployment to an all-local docker-v2 deployment; if the legacy deployment already uses external databases or object storage, automatic migration is not supported. If you need external services, first run `migrate.sh` to migrate in place, then use `configure.sh` to switch to it.
 - **Argument**: the run directory is optional when one legacy deployment exists in the documented repository locations. If there are multiple matches, pass the **run directory** created by the legacy installer, containing `.env`, `docker-compose.yaml`, and `data/`. Do not pass the `docker/` template directory in the repository.
