@@ -96,7 +96,7 @@ LEGACY_ENV="${LEGACY_DIR}/.env"
 LEGACY_ABS=$(cd "$LEGACY_DIR" && pwd -P)
 
 grep -q 'swanlab-fluentbit' "$LEGACY_COMPOSE" \
-  || die "未在 ${LEGACY_COMPOSE} 中检测到旧版配置（swanlab-fluentbit）；如已迁移请使用 upgrade.sh"
+  || die "未在 ${LEGACY_COMPOSE} 中检测到可迁移的 Docker 部署；如果该运行目录已经完成迁移，请使用 upgrade.sh 更新服务"
 
 for svc in postgres redis clickhouse minio; do
   grep -qE "^  ${svc}:" "$LEGACY_COMPOSE" \

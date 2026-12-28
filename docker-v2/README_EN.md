@@ -14,7 +14,7 @@
 
 `docker-v2` deploys SwanLab's self-hosted services with Docker Compose. Compared with the [legacy single-instance Docker setup](../docker/README_EN.md), it supports multiple replicas of each service, buffers metrics in Vector before writing them to ClickHouse, and can use external databases and object storage where needed.
 
-`install.sh` is for fresh deployments. Existing legacy data is migrated separately with `migrate.sh`, because migration stops the old services and must be explicitly scheduled and started by an operator. Start a first deployment with Section 2. Sections 5, 6, and 7 cover day-to-day changes, docker-v2 upgrades, and legacy migration.
+Choose a command by the task: run `install.sh` for a fresh deployment, `migrate.sh` to move an existing Docker deployment, and `upgrade.sh` to update a deployed service. Migration stops the existing services and must be explicitly scheduled and started by an operator. Start a first deployment with Section 2. Sections 5, 6, and 7 cover day-to-day changes, upgrades, and migration.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@
 - [4. Environment Variables](#4-environment-variables)
 - [5. Daily Operations and Scaling](#5-daily-operations-and-scaling)
 - [6. Upgrade and Rollback](#6-upgrade-and-rollback)
-- [7. Migrating a Legacy Docker Deployment](#7-migrating-a-legacy-docker-deployment)
+- [7. Migrating an Existing Docker Deployment](#7-migrating-an-existing-docker-deployment)
 
 ---
 
@@ -59,7 +59,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Before installing, `install.sh` identifies the target directory. An empty directory, or one containing only empty data directories, goes through a fresh installation. If it detects a legacy `docker/` deployment, installation stops and points to `migrate.sh`; the installer will not stop the old services. An existing docker-v2 deployment is directed to `upgrade.sh`. Persistent database files without recognizable legacy orchestration files, or an unrecognized Compose file, cause installation to stop so new credentials cannot overwrite or fail to open existing data.
+Before installing, `install.sh` checks the target directory. An empty directory, or one containing only empty data directories, goes through a fresh installation. If a deployment already exists, installation stops and points to the next command; the installer will not stop existing services. Persistent database files without recognizable deployment files, or an unrecognized Compose file, also cause installation to stop so new credentials cannot overwrite or fail to open existing data.
 
 **Parameters:**
 
@@ -231,9 +231,9 @@ The upgrade script and Compose templates come from the current `self-hosted` wor
 
 ---
 
-## 7. Migrating a Legacy Docker Deployment
+## 7. Migrating an Existing Docker Deployment
 
-This section explains how to migrate a legacy `docker/` (fluent-bit) deployment to `docker-v2`. The migration stops the legacy deployment and starts the new stack, so service is interrupted during the process. Run it in a maintenance window and notify anyone using the deployment in advance.
+This section explains how to move an existing Docker deployment to the current deployment setup. Migration stops the existing services and starts the new stack, so access is interrupted. Run it in a maintenance window and notify anyone using the deployment in advance.
 
 - **Scope**: the legacy containers must be running and healthy. Migration only supports moving from an all-local legacy deployment to an all-local docker-v2 deployment; if the legacy deployment already uses external databases or object storage, automatic migration is not supported. If you need external services, first run `migrate.sh` to migrate in place, then use `configure.sh` to switch to it.
 - **Argument**: pass the **run directory** created by the legacy installer, usually `swanlab`, which contains `.env`, `docker-compose.yaml`, and `data/`. Do not pass the `docker/` template directory in the repository.
@@ -245,7 +245,7 @@ This section explains how to migrate a legacy `docker/` (fluent-bit) deployment 
 ./migrate.sh <path_to_swanlab>  --to <new_swanlab_path>   # migrate to a new directory (copies data, keeps the old directory)
 ```
 
-Migration keeps the legacy run directory's `.env`, port, and data path. `install.sh <legacy-run-directory>` aborts safely and points to `migrate.sh`. `upgrade.sh <legacy-run-directory>` also aborts and points to the migration command; with `--check`, it only reports the legacy deployment and command. Use `upgrade.sh` for later version upgrades only after migration completes.
+Migration keeps the existing run directory's `.env`, port, and data path. `install.sh <run-directory>` aborts safely and points to `migrate.sh`. If `upgrade.sh <run-directory>` detects that migration is needed, it also aborts and points to the migration command; with `--check`, it only reports the next operation. Use `upgrade.sh` to update the service after migration completes.
 
 After confirming that the new deployment is stable and that you no longer need the data in the legacy volumes, delete them:
 
