@@ -8,9 +8,9 @@
 - **3.7.0 之前版本的已有运行目录**（包含 `.env`、`docker-compose.yaml` 和 `data/`）：迁移会停止旧服务，请先安排维护窗口，再从仓库的 `docker-v2` 目录执行：
 
   ```bash
-  ./migrate.sh /path/to/old-swanlab
+  ./upgrade.sh /path/to/old-swanlab
   ```
 
-  `migrate.sh` 会备份旧配置、处理 Redis 持久化并切换到 docker-v2。迁移范围、前置条件和回滚边界见 [3.7.0 之前版本迁移说明](../docker-v2/README.md#7-旧版-docker-部署实例迁移)。
+  `upgrade.sh` 检测到旧版部署后，会请求确认，再原地迁移到当前仓库对应的 docker-v2 版本。非交互执行需添加 `--yes`。升级前请查看[迁移条件和回滚限制](../docker-v2/README.md#7-迁移-370-之前部署的版本)。
 
 本目录保留的旧版文件仅用于识别、迁移和兼容旧安装，不是新的部署入口。

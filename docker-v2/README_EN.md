@@ -14,7 +14,7 @@
 
 `docker-v2` deploys SwanLab's self-hosted services with Docker Compose. Compared with the [legacy single-instance Docker setup](../docker/README_EN.md), it supports multiple replicas of each service, buffers metrics in Vector before writing them to ClickHouse, and can use external databases and object storage where needed.
 
-Choose a command by the task: run `install.sh` for a fresh deployment, `migrate.sh` to move an existing Docker deployment, and `upgrade.sh` to update a deployed service. Migration stops the existing services and must be explicitly scheduled and started by an operator. Start a first deployment with Section 2. Sections 5, 6, and 7 cover day-to-day changes, upgrades, and migration.
+Run `install.sh` for a fresh deployment and `upgrade.sh` for all upgrades. Upgrading a legacy deployment triggers migration after confirmation. Schedule a maintenance window because migration stops existing services. Start a first deployment with Section 2. Sections 5, 6, and 7 cover day-to-day changes, upgrades, and migration.
 
 ## Table of Contents
 
@@ -245,7 +245,7 @@ This section explains migration as part of upgrading deployments from before 3.7
 ./migrate.sh <path_to_swanlab>  --to <new_swanlab_path>   # migrate to a new directory (copies data, keeps the old directory)
 ```
 
-Migration keeps the existing run directory's `.env`, port, and data path. `install.sh` aborts safely and points to `migrate.sh`. If `upgrade.sh` detects that migration is needed, it also aborts and points to the migration command; with `--check`, it only reports the next operation. Use `upgrade.sh` to update the service after migration completes.
+Migration keeps the existing run directory's `.env`, port, and data path. `install.sh` aborts safely and points to `migrate.sh`. When `upgrade.sh` detects a legacy deployment, it prompts for confirmation before migrating in place. Non-interactive runs require `--yes`. With `--check`, it only reports that migration is needed.
 
 After confirming that the new deployment is stable and that you no longer need the data in the legacy volumes, delete them:
 
