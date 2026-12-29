@@ -41,6 +41,7 @@ esac
 cp "$legacy_compose" "${RUN_DIR}/docker-compose.yaml"
 EXPECTED_VERSION=$(sed -n 's/^SWANLAB_VERSION=//p' "${APP}/.env.example")
 [ -n "$EXPECTED_VERSION" ] || fail "无法读取目标版本"
+[ "$entrypoint" != upgrade ] || EXPECTED_VERSION=3.8.1
 export EXPECTED_VERSION
 
 mkdir -p "${TMP_DIR}/bin"
@@ -141,7 +142,7 @@ if block not in content:
     raise SystemExit("upgrade.sh TTY guard not found")
 script.write_text(content.replace(block, "", 1))
 PY
-  printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" --offline \
+  printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" --version "$EXPECTED_VERSION" --offline \
     || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
 fi
 

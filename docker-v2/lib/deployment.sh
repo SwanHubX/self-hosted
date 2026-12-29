@@ -114,3 +114,13 @@ validate_legacy_deployment() {
     [ -n "$(env_get "$key" "$env_file")" ] || die "旧版 .env 缺少必要密码配置（${key}），无法迁移"
   done
 }
+
+validate_target_version() {
+  [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+    || die "--version 格式应为 X.Y.Z（当前: $1）"
+}
+
+# 3.7.0 是 docker-v2 的最低目标版本，源架构仍按 Compose 判断。
+legacy_target_version() {
+  [[ "$1" =~ ^([0-2]\.[0-9]+|3\.[0-6])\. ]]
+}

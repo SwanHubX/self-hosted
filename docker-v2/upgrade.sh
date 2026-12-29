@@ -63,25 +63,33 @@ if [ "$CHECK_ONLY" -eq 0 ] && [ ! -t 0 ]; then
 fi
 [ -d "$TARGET_DIR" ] && TARGET_DIR=$(cd "$TARGET_DIR" && pwd -P)
 
-# 3.7.0 之前版本通过 migrate.sh 迁移到 docker-v2，再继续升级。
-MIGRATE_LEGACY=0
+[ -z "$ROLLBACK_DIR" ] || [ -z "$TARGET_VERSION" ] || die "--rollback 与 --version 不能同时使用"
 if [ -z "$ROLLBACK_DIR" ]; then
+  TEMPLATE_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
+  [ -n "$TEMPLATE_VERSION" ] || die "模板 .env.example 缺少 SWANLAB_VERSION"
+  TARGET_VERSION=${TARGET_VERSION:-$TEMPLATE_VERSION}
+  validate_target_version "$TARGET_VERSION"
   UPGRADE_DATA_PATH=$(env_get DATA_PATH "${TARGET_DIR}/.env")
   [ -n "$UPGRADE_DATA_PATH" ] || UPGRADE_DATA_PATH="./data"
   UPGRADE_STATE=$(detect_deployment_state "$TARGET_DIR" "$UPGRADE_DATA_PATH")
+  if legacy_target_version "$TARGET_VERSION"; then
+    [ "$UPGRADE_STATE" = legacy ] || die "docker-v2 不支持低于 3.7.0 的镜像，请使用 --rollback 指定迁移前备份"
+    source "${SCRIPT_DIR}/internal/legacy-upgrade.sh"
+    exit 0
+  fi
   if [ "$UPGRADE_STATE" = "legacy" ]; then
     if [ "$CHECK_ONLY" -eq 1 ]; then
       validate_legacy_deployment "$TARGET_DIR"
       require_compose_v5
       docker info >/dev/null 2>&1 || die "无法连接 Docker，请检查 Docker 服务是否运行及当前用户权限"
-      log_info "检测到 3.7.0 之前部署的版本；正式升级时会先迁移到 docker-v2。迁移会停止服务"
+      log_info "检测到旧版 Docker 架构（包括 3.7.0 之前的部署）；正式升级时会先迁移到 docker-v2 v${TARGET_VERSION}。迁移会停止服务"
       exit 0
     fi
-    read -r -p "检测到 3.7.0 之前部署的版本。此次更新会先原地迁移到 docker-v2 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
+    read -r -p "检测到旧版 Docker 架构（包括 3.7.0 之前的部署）。此次更新会先原地迁移到 docker-v2 v${TARGET_VERSION} 并停止服务，继续? (y/N): " CONFIRM_MIGRATE
     [[ "$CONFIRM_MIGRATE" =~ ^[Yy]$ ]] || die "已取消"
     require_compose_v5
     require_docker
-    MIGRATE_ARGS=("$TARGET_DIR" --yes)
+    MIGRATE_ARGS=("$TARGET_DIR" --yes --version "$TARGET_VERSION")
     [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
     log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
     "${SCRIPT_DIR}/internal/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
@@ -166,15 +174,7 @@ fi
 { [ -f "${TARGET_DIR}/.env" ] && [ -f "${TARGET_DIR}/docker-compose.yaml" ]; } \
   || die "${TARGET_DIR} 不是有效的运行目录（缺少 .env 或 docker-compose.yaml），请先运行 install.sh"
 
-TEMPLATE_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
-[ -n "$TEMPLATE_VERSION" ] || die "模板 .env.example 缺少 SWANLAB_VERSION"
 CURRENT_VERSION=$(env_get SWANLAB_VERSION "${TARGET_DIR}/.env")
-[ -n "$TARGET_VERSION" ] || TARGET_VERSION="$TEMPLATE_VERSION"
-case "$TARGET_VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) ;;
-  *) die "--version 格式应为 X.Y.Z（当前: ${TARGET_VERSION}）" ;;
-esac
-
 # ---------------- 升级前检查 ----------------
 echo "${bold}----- 升级前检查 -----${reset}"
 echo "  当前版本: ${CURRENT_VERSION:-未知}"

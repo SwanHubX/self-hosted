@@ -5,7 +5,7 @@
 #   ./migrate.sh [旧 swanlab 运行目录] [--offline|-o] [--yes|-y]
 # 示例：
 #   ./migrate.sh /opt/swanlab                       # 原地迁移
-#   ./migrate.sh#   ./migrate.sh /opt/swanlab -o -y                  # 离线镜像且明确确认执行
+#   ./migrate.sh /opt/swanlab -o -y                  # 离线镜像且明确确认执行
 #
 # 流程：
 #   校验旧部署 → 预拉镜像 → 备份配置 → 准备 Redis AOF → 停止写入并等待落盘 → 下线旧容器 → 生成新配置 → 启动并校验
@@ -24,12 +24,14 @@ LEGACY_DIR=""
 TO_DIR=""
 OFFLINE=0
 ASSUME_YES=0
+TARGET_VERSION=""
 
 usage() {
   cat <<'EOF'
 用法: ./migrate.sh [运行目录] [--offline|-o] [--yes|-y]
 
   [运行目录]              可选：未传入时自动查找，交互终端找不到时提示输入
+  --version X.Y.Z        迁移目标版本（至少 3.7.0）
   -o, --offline          离线模式：跳过拉取，仅检查本地镜像
   -y, --yes              跳过交互确认
 
@@ -42,6 +44,7 @@ EOF
 # ---------------- 0. 参数解析 ----------------
 while [ $# -gt 0 ]; do
   case "$1" in
+    --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
     --to)
       die "不支持 --to。升级必须在原运行目录中执行，避免回滚时丢失数据" ;;
     --offline|-o) OFFLINE=1; shift ;;
@@ -107,8 +110,11 @@ EXPOSE_PORT_V=$(env_get EXPOSE_PORT "$LEGACY_ENV"); [ -z "$EXPOSE_PORT_V" ] && E
 
 # 读取版本号
 LEGACY_VERSION=$(grep -oE 'swanlab-server:v[0-9]+\.[0-9]+\.[0-9]+' "$LEGACY_COMPOSE" | head -1 | sed 's/.*:v//')
-TARGET_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
+[ -n "$TARGET_VERSION" ] || TARGET_VERSION=$(env_get SWANLAB_VERSION "${SCRIPT_DIR}/.env.example")
 [ -n "$TARGET_VERSION" ] || die "模板 .env.example 缺少 SWANLAB_VERSION"
+
+validate_target_version "$TARGET_VERSION"
+if legacy_target_version "$TARGET_VERSION"; then die "迁移目标版本不能低于 3.7.0"; fi
 
 # ---------------- 2. 检查旧版容器运行状态 ----------------
 for c in $LEGACY_CONTAINERS; do

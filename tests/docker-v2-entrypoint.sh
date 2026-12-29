@@ -13,6 +13,8 @@ fail() {
 
 # 在独立副本中运行真实 upgrade.sh，只替换其迁移执行器，观察升级入口如何分派。
 APP="${TMP_DIR}/app"
+mkdir -p "$TMP_DIR/docker"
+cp "$REPO_ROOT/docker/fluent-bit.conf" "$TMP_DIR/docker/"
 cp -R "${REPO_ROOT}/docker-v2" "${APP}"
 # 测试环境没有交互终端。删掉升级入口的终端保护，让用例可通过 stdin 提供确认。
 python3 - "${APP}/upgrade.sh" <<'PY_UPGRADE_TEST'
@@ -243,5 +245,29 @@ check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -
 grep -F "3.7.0 之前" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未明确报告旧版部署"
 grep -F "docker-v2" <<<"${check_output}" >/dev/null || fail "upgrade.sh --check 未报告将迁移到 docker-v2"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "upgrade.sh --check 不应调用迁移"
+
+echo "== 5. 旧版架构内升级 =="
+cp "$REPO_ROOT/docker/docker-compose.yaml" "$LEGACY/docker-compose.yaml"
+sed -i.bak 's/3\.7\.0/3.5.0/g' "$LEGACY/docker-compose.yaml"
+cp "$REPO_ROOT/docker/fluent-bit.conf" "$LEGACY/"
+output=$(bash "$APP/upgrade.sh" "$LEGACY" --check --version 3.6.4)
+grep -F '3.6.4' <<<"$output" || fail "旧版预检未报告目标版本"
+[ ! -d "$LEGACY/backups" ] || fail "预检不应写备份"
+cat >> "$APP/lib/common.sh" <<'EOF'
+require_docker() { :; }
+docker() {
+  case "$*" in
+    "compose version --short") echo 5.0.0 ;;
+    "compose config --images") echo repo.swanlab.cn/self-hosted/swanlab-server:v3.6.4 ;;
+    "compose pull") exit 1 ;;
+  esac
+  return 0
+}
+EOF
+printf 'y\n' | bash "$APP/upgrade.sh" "$LEGACY" -o --version 3.6.4
+[ ! -s "$MIGRATE_CAPTURE" ] || fail "旧版内升级不应迁移"
+grep -F 'swanlab-server:v3.6.4' "$LEGACY/docker-compose.yaml" || fail "未更新镜像"
+grep -F 'VERSION=3.6.4' "$LEGACY/docker-compose.yaml" || fail "未更新 VERSION"
+grep -F 'swanlab-server:v3.5.0' "$LEGACY"/backups/pre-upgrade-*/docker-compose.yaml || fail "缺少旧版备份"
 
 echo "docker-v2 deployment entrypoint tests passed"
