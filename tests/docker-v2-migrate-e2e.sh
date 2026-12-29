@@ -224,7 +224,7 @@ MOCK
   if printf 'n\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" > "$TMP_DIR/warnings" 2>&1; then
     fail "取消回滚应中止"
   fi
-  for item in .env docker-compose.yaml docker-compose.vector.yaml config/ pre-rollback 未发送; do
+  for item in 实验上传 项目和实验 文件 指标 迁移前的地址 实例数量 pre-rollback 不会补发; do
     grep -F "$item" "$TMP_DIR/warnings" >/dev/null || fail "确认前未说明 $item"
   done
   if grep -E 'compose (stop|down)'  "$DOCKER_CALLS"; then fail "确认前不应停止服务"; fi

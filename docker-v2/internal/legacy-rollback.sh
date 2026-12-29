@@ -25,15 +25,16 @@ fi
 log_info "运行目录: $TARGET_DIR"
 log_info "旧版备份: $ROLLBACK_DIR"
 if [ "$CURRENT_STATE" = v2 ]; then
-  log_warn "将停服并恢复迁移时的 PostgreSQL、Redis、ClickHouse 和 MinIO。迁移后的写入在旧版中不可见。"
-  log_warn "将用迁移前的 .env 和 docker-compose.yaml 覆盖当前文件。迁移后修改的端口、域名、镜像版本和副本数等设置将不再生效。"
-  log_warn "将移除 docker-compose.vector.yaml。旧版使用 Fluent Bit，不再加载新版 config/ 下的配置。"
-  log_warn "不会等待 Vector 排空。当前配置和 data/（含未发送的 Vector 磁盘缓冲）将保存在 $TARGET_DIR/backups/pre-rollback-<时间戳>/，旧版不会自动补发。"
+  log_warn "回滚期间，网页和实验上传都会中断。请先暂停正在上报数据的训练任务。"
+  log_warn "回滚后，SwanLab 会回到迁移前的状态。迁移后新建的项目和实验、上传的文件、记录的指标都将看不到，期间删除的内容可能重新出现。"
+  log_warn "如果迁移后改过域名或端口，当前网址和训练脚本里的服务地址可能无法连接，请改用迁移前的地址。"
+  log_warn "服务版本和实例数量会恢复到迁移前的设置。迁移后增加的实例、修改的网关和指标采集设置将不再生效。"
+  log_warn "当前数据和设置会备份到 $TARGET_DIR/backups/pre-rollback-<时间戳>/。旧版不会自动导入这些数据，也不会补发尚未写入数据库的指标。"
 else
   log_warn "将重启服务并恢复旧版配置，不会回退数据库。"
 fi
-if [ -f "$ROLLBACK_DIR/fluent-bit.conf" ]; then
-  log_warn "将用备份中的 fluent-bit.conf 替换当前 Fluent Bit 配置。"
+if [ "$CURRENT_STATE" = legacy ] && [ -f "$ROLLBACK_DIR/fluent-bit.conf" ]; then
+  log_warn "实验指标将按备份时的规则采集，之后修改的采集规则不再生效。"
 fi
 read -r -p "确认回滚? (y/N): " CONFIRM || die "已取消"
 [[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
