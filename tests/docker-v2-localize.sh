@@ -18,22 +18,21 @@ case "$*" in
   "compose stop"*|"compose up"*|"compose start"*) echo "$*" >> "$EVENTS" ;;
   "compose ps --status running"*) echo house ;;
   "compose ps"*|"ps "*) ;;
-  "run "*" -d "*) echo temporary ;;
-  "run "*" SCAN "*) echo '[0,[]]' ;;
-  "exec -i temporary redis-cli ping") echo PONG ;;
-  "exec -e SOURCE_URL temporary "*) echo copy >> "$EVENTS"; exit 1 ;;
+  "compose run "*)
+    mkdir -p "$DATA_PATH/redis"
+    echo temporary ;;
+  "exec temporary redis-cli -e ping") echo PONG ;;
+  "run "*" SCAN "*) : ;;
+  "exec -i -e SOURCE_URL temporary "*) echo copy >> "$EVENTS"; exit 1 ;;
   "stop -t 60 temporary"|"rm temporary") ;;
   *) echo "Unexpected command: $*" >&2; exit 2 ;;
 esac
 MOCK
 chmod +x "$TMP/bin/docker"
 export PATH="$TMP/bin:$PATH"
-python3 - "$APP/upgrade.sh" <<'PY'
-import sys
-from pathlib import Path
-p = Path(sys.argv[1])
-p.write_text(p.read_text().replace('&& [ ! -t 0 ]', '&& false'))
-PY
+printf '#!/bin/sh\necho python-called >> "$EVENTS"\nexit 1\n' > "$TMP/bin/python3"
+chmod +x "$TMP/bin/python3"
+sed 's/\&\& \[ ! -t 0 \]/\&\& false/' "$ROOT/docker-v2/upgrade.sh" > "$APP/upgrade.sh"
 cat >> "$APP/lib/common.sh" <<'MOCK'
 require_docker() { :; }
 check_disk_space() { :; }
@@ -55,14 +54,11 @@ env_set SWANLAB_VERSION 3.7.0 "$fixture/.env"
 env_set REDIS_URL redis://remote:6379/2 "$fixture/.env"
 env_set VECTOR_REPLICAS 2 "$fixture/.env"
 # Simulate the earlier mixed deployment with Redis disabled in Compose.
-python3 - "$APP/docker-compose.yaml" "$fixture/docker-compose.yaml" <<'PY'
-from pathlib import Path
-import sys
-s = Path(sys.argv[1]).read_text()
-s = s.replace('  redis:\n    <<:', '  redis:\n    profiles: ["redis"]\n    <<:')
-s = s.replace('      redis:\n        condition: service_healthy', '      redis:\n        required: false\n        condition: service_healthy')
-Path(sys.argv[2]).write_text(s.replace('redis://default@redis:6379', '${REDIS_URL}'))
-PY
+awk '
+  /^  redis:$/ {print; print "    profiles: [\"redis\"]"; next}
+  /^      redis:$/ {print; print "        required: false"; next}
+  {gsub("redis://default@redis:6379", "${REDIS_URL}"); print}
+' "$APP/docker-compose.yaml" > "$fixture/docker-compose.yaml"
 render_vector_services "$fixture" "$APP/docker-compose.vector.yaml.tpl"
 cp -R "$fixture" "$TMP/backup"
 env_set SWANLAB_VERSION 3.7.1 "$TMP/backup/.env"
@@ -87,6 +83,7 @@ for mode in upgrade rollback failure; do
     printf 'y\ny\n' | bash "$APP/upgrade.sh" "$dir" "${args[@]}" > "$TMP/out" 2>&1 || { cat "$TMP/out"; exit 1; }
   fi
   grep 'redis：复制或校验失败' "$TMP/out"
+  if grep -q python-called "$EVENTS"; then exit 1; fi
   grep '^copy$' "$EVENTS"
   grep '^healthy 3.7.0$' "$EVENTS"
   grep 'compose stop --timeout 60 vector-1 vector-2' "$EVENTS"

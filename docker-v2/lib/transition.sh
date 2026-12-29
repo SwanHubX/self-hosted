@@ -157,7 +157,7 @@ run_transition() (
       phase=switching
       (cd "$dir" && docker compose stop gateway swanlab-server swanlab-auth swanlab-cloud swanlab-next)
       stop_vector_services "$dir"
-      python3 "$LOCAL_TOOL" copy "$dir" "$target" "$BACKUP_DIR/manual-migration.txt" "$4" "$LOCAL_SERVICES" ;;
+      copy_external_data "$4" ;;
     v2)
       drain_transition "$dir"
       phase=switching

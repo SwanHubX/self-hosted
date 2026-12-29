@@ -132,7 +132,7 @@ The upgrade creates a configuration backup first. Put custom Compose settings, s
 
 ### Existing docker-v2 deployments with external storage
 
-On the first upgrade or rollback, the script imports external PostgreSQL, Redis, ClickHouse and S3 data into local services. Existing local data stays in place. Python 3.9+ is required. Back up and move any Compose overrides out of the run directory and verify the base configuration. Run `./upgrade.sh ./swanlab --check` to check destination paths, source access and disk space. Estimates exclude Redis, unreadable sources and temporary import space.
+On the first upgrade or rollback, the script imports external PostgreSQL, Redis, ClickHouse and S3 data into local services. Existing local data stays in place. Migration reuses the database and MinIO client images already in the deployment bundle. Back up and move any Compose overrides out of the run directory and verify the base configuration. Run `./upgrade.sh ./swanlab --check` to check destination paths, source access and disk space. Estimates exclude Redis, unreadable sources and temporary import space.
 
 Pause uploads and confirm that the databases and buckets belong to this deployment. The script copies the selected Redis logical database only after you confirm exclusive use. Current objects from the two S3 buckets go to `swanlab-public` and `swanlab-private` in local MinIO. Check existing links that use custom domains.
 

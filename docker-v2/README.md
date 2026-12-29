@@ -132,7 +132,7 @@ cd self-hosted/docker-v2
 
 ### 已外接数据库或对象存储的 docker-v2 部署
 
-首次升级或回滚时，脚本先把外接的 PostgreSQL、Redis、ClickHouse 和 S3 数据迁到本机，已在本机的服务沿用原数据。需要 Python 3.9+。请先备份并移出 Compose 覆盖文件，确认基础配置可用。执行 `./upgrade.sh ./swanlab --check` 检查目标目录、源端读取权限和空间。容量估算不含 Redis、无法读取的服务和导入临时空间。
+首次升级或回滚时，脚本先把外接的 PostgreSQL、Redis、ClickHouse 和 S3 数据迁到本机，已在本机的服务沿用原数据。迁移复用现有数据库和 MinIO 客户端镜像，无需额外安装软件。请先备份并移出 Compose 覆盖文件，确认基础配置可用。执行 `./upgrade.sh ./swanlab --check` 检查目标目录、源端读取权限和空间。容量估算不含 Redis、无法读取的服务和导入临时空间。
 
 操作前暂停上报，确保数据库和桶仅供该部署使用。Redis 只在确认所选逻辑库由该部署独占后复制。S3 两个桶的当前对象分别导入本机的 `swanlab-public` 和 `swanlab-private`，自定义域名的历史链接需另行核对。
 
