@@ -140,26 +140,29 @@ if ! grep -q "^ *- VERSION=" "$COMPOSE_FILE"; then
   add_new_var "swanlab-server" "environment" "- VERSION=${TARGET_VERSION}"
 fi
 
-# add missing minio middleware if needed
-if ! grep -q "traefik.http.routers.minio2.middlewares=minio-host@file" "$COMPOSE_FILE"; then
-  add_new_var "minio" "labels" "- \"traefik.http.routers.minio2.middlewares=minio-host@file\""
+# 从 docker-v2 回滚后，由旧网关转发至保留的 MinIO 服务。
+if ! grep -q 'legacy-storage.service=swanlab-s3' "$COMPOSE_FILE"; then
+  # add missing minio middleware if needed
+  if ! grep -q "traefik.http.routers.minio2.middlewares=minio-host@file" "$COMPOSE_FILE"; then
+    add_new_var "minio" "labels" "- \"traefik.http.routers.minio2.middlewares=minio-host@file\""
+  fi
+  if ! grep -q 'traefik.http.routers.minio2.rule=PathPrefix(`/swanlab-private`)' "$COMPOSE_FILE"; then
+    add_new_var "minio" "labels" "- \"traefik.http.routers.minio2.rule=PathPrefix(\`/swanlab-private\`)\""
+  fi
+  # delete old minio labels if exists
+  if grep -q 'traefik.http.routers.minio2.rule=PathPrefix(`/swanlab-private/exports`)' "$COMPOSE_FILE"; then
+    sed -i.bak '\|traefik\.http\.routers\.minio2\.rule=PathPrefix(`/swanlab-private/exports`)|d' "$COMPOSE_FILE"
+  fi
+  if grep -q 'traefik.http.routers.minio3.rule=PathPrefix(`/swanlab-private`)' "$COMPOSE_FILE"; then
+    sed -i.bak '\|traefik\.http\.routers\.minio3\.rule=PathPrefix(`/swanlab-private`)|d' "$COMPOSE_FILE"
+  fi
+  # delete minio ports mapping
+  # 删除以 'ports:' 开头，并且下一行包含 9000:9000 的两行
+  sed -i.bak '/^[[:space:]]*ports:[[:space:]]*$/{
+  N
+  /"9000:9000"/d
+  }' "$COMPOSE_FILE"
 fi
-if ! grep -q 'traefik.http.routers.minio2.rule=PathPrefix(`/swanlab-private`)' "$COMPOSE_FILE"; then
-  add_new_var "minio" "labels" "- \"traefik.http.routers.minio2.rule=PathPrefix(\`/swanlab-private\`)\""
-fi
-# delete old minio labels if exists
-if grep -q 'traefik.http.routers.minio2.rule=PathPrefix(`/swanlab-private/exports`)' "$COMPOSE_FILE"; then
-  sed -i.bak '\|traefik\.http\.routers\.minio2\.rule=PathPrefix(`/swanlab-private/exports`)|d' "$COMPOSE_FILE"
-fi
-if grep -q 'traefik.http.routers.minio3.rule=PathPrefix(`/swanlab-private`)' "$COMPOSE_FILE"; then
-  sed -i.bak '\|traefik\.http\.routers\.minio3\.rule=PathPrefix(`/swanlab-private`)|d' "$COMPOSE_FILE"
-fi
-# delete minio ports mapping
-# 删除以 'ports:' 开头，并且下一行包含 9000:9000 的两行
-sed -i.bak '/^[[:space:]]*ports:[[:space:]]*$/{
-N
-/"9000:9000"/d
-}' "$COMPOSE_FILE"
 # add healthcheck for swanlab-cloud
 if ! grep -A 10 'swanlab-cloud:' "$COMPOSE_FILE" | grep -q '^    healthcheck:'; then
   add_health_check "swanlab-cloud" 80

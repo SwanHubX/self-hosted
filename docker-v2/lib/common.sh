@@ -558,7 +558,7 @@ pause_house() {
 }
 
 resume_house() {
-  (cd "$1" && docker compose start --no-deps swanlab-house) || return 1
+  (cd "$1" && docker compose start swanlab-house) || return 1
 }
 
 # 停止所有 Vector 容器

@@ -18,10 +18,8 @@ source "${SCRIPT_DIR}/lib/common.sh"
 # 项目名固定为 swanlab（原地迁移依赖同名网络）
 PROJECT_NAME="swanlab"
 LEGACY_DIR=""
-TO_DIR=""
 OFFLINE=0
 ASSUME_YES=0
-SNAPSHOT=0
 TARGET_VERSION=""
 
 usage() {
@@ -29,7 +27,6 @@ usage() {
 用法: ./migrate.sh [运行目录] [--offline|-o] [--yes|-y]
 
   [运行目录]              可选：未传入时自动查找，交互终端找不到时提示输入
-  --snapshot             停服后复制本地 data 以备跨架构回滚
   --version X.Y.Z        迁移目标版本（至少 3.7.0）
   -o, --offline          离线模式：跳过拉取，仅检查本地镜像
   -y, --yes              跳过交互确认
@@ -43,7 +40,6 @@ EOF
 # ---------------- 0. 参数解析 ----------------
 while [ $# -gt 0 ]; do
   case "$1" in
-    --snapshot) SNAPSHOT=1; shift ;;
     --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
     --to)
       die "不支持 --to。升级必须在原运行目录中执行，避免回滚时丢失数据" ;;
@@ -119,43 +115,18 @@ if legacy_target_version "$TARGET_VERSION"; then die "迁移目标版本不能�
 
 check_legacy_migration_runtime "$LEGACY_ABS" "$PROJECT_NAME"
 
-# ---------------- 4. 检查 --to 目标目录 ----------------
-if [ -n "$TO_DIR" ]; then
-  command -v rsync >/dev/null 2>&1 || die "使用 --to 需要安装 rsync"
-  if [ -e "$TO_DIR" ] && [ -n "$(ls -A "$TO_DIR" 2>/dev/null)" ]; then
-    die "目标目录已存在且非空: ${TO_DIR}"
-  fi
-  case "$DATA_PATH_V" in
-    /*) die "DATA_PATH 为绝对路径（${DATA_PATH_V}），不支持 --to 复制，请直接原地迁移" ;;
-  esac
-fi
-
-if [ "$SNAPSHOT" -eq 1 ]; then
-  check_snapshot_layout "$LEGACY_ABS"
-  USED_KB=$(du -sk "$LEGACY_ABS/data" | awk '{print $1}') || die "无法读取数据目录，请检查权限"
-  check_disk_space "$LEGACY_ABS" "$(( (USED_KB + 1048575) / 1048576 ))" strict
-fi
-
 # ---------------- 5. 磁盘空间检查 ----------------
 case "$DATA_PATH_V" in
   /*) DISK_CHECK_PATH="$DATA_PATH_V" ;;
   *)  DISK_CHECK_PATH="${LEGACY_ABS}/${DATA_PATH_V}" ;;
 esac
-if [ -n "$TO_DIR" ]; then
-  USED_KB=$(du -sk "$DISK_CHECK_PATH" 2>/dev/null | awk '{print $1}')
-  [ -n "$USED_KB" ] || die "无法统计数据目录大小: ${DISK_CHECK_PATH}"
-  NEED_GIB=$(( (USED_KB + 1048575) / 1024 / 1024 + $(vector_disk_recommended 1) ))
-  log_info "目标目录磁盘检查：当前数据约 $(( USED_KB / 1024 / 1024 ))GiB，建议剩余 ≥ ${NEED_GIB}GiB"
-  check_disk_space "$TO_DIR" "$NEED_GIB" confirm
-else
-  check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" confirm
-fi
+check_disk_space "$DISK_CHECK_PATH" "$(vector_disk_recommended 1)" confirm
 
 # ---------------- 6. 迁移摘要与确认 ----------------
 echo
 echo "${bold}----- 迁移摘要 -----${reset}"
 echo "  当前部署: 旧版 Docker v${LEGACY_VERSION:-未知}（${LEGACY_ABS}）"
-echo "  目标版本: docker-v2 v${TARGET_VERSION}（$([ -n "$TO_DIR" ] && echo "$TO_DIR" || echo "原地迁移")）"
+echo "  目标版本: docker-v2 v${TARGET_VERSION}（原地迁移）"
 echo "  端口    : ${EXPOSE_PORT_V}    数据目录: ${DATA_PATH_V}"
 echo "  数据服务: 全部本机部署（沿用原有凭据与数据目录）"
 echo "  业务副本: server/auth/house/next ×1，cloud ×1（迁移后可在 .env 中调整）"
@@ -205,7 +176,7 @@ log_ok "已备份旧版配置到 ${BACKUP_DIR}（仅配置文件，不含数据�
 
 # 新版默认开启 Redis AOF，若旧版未开启则先在线开启并等待持久化完成，避免重启后空库启动
 legacy_redis_cli() {
-  docker exec swanlab-redis redis-cli --raw "$@" 2>/dev/null
+  docker compose --project-directory "$LEGACY_ABS" exec -T redis redis-cli --raw "$@" 2>/dev/null
 }
 
 prepare_legacy_redis_aof() {
@@ -291,7 +262,7 @@ drain_poll() {
   local last="" cur stable=0 failures=0 deadline=$((SECONDS + 150))
   log_info "正在等待 ClickHouse 写入完成（最长 150s）..."
   while [ $SECONDS -lt $deadline ]; do
-    cur=$(docker exec swanlab-clickhouse clickhouse-client \
+    cur=$(docker compose --project-directory "$LEGACY_ABS" exec -T clickhouse clickhouse-client \
             --user swanlab --password "$CH_PASS" \
             --query "SELECT sum(rows) FROM system.parts WHERE active AND database = 'app'" 2>/dev/null)
     if [ -z "$cur" ]; then
@@ -338,27 +309,7 @@ log_info "正在停止旧版容器（数据目录会保留）..."
 (cd "$LEGACY_DIR" && docker compose down) \
   || die "停止旧版容器失败，请在 ${LEGACY_ABS} 执行 docker compose ps 检查（数据未受影响）"
 
-if [ "$SNAPSHOT" -eq 1 ]; then
-  log_info "正在复制停机数据到 $BACKUP_DIR/data"
-  if ! cp -a "$LEGACY_ABS/data" "$BACKUP_DIR/data" || ! echo 'snapshot=complete' >> "$BACKUP_DIR/metadata.txt"; then
-    (cd "$LEGACY_ABS" && docker compose up -d) || log_err "旧版重启失败，请手动检查"
-    die "数据快照失败，迁移已中止"
-  fi
-fi
-
-# ---------------- 13. 准备目标目录 ----------------
-if [ -n "$TO_DIR" ]; then
-  mkdir -p "$TO_DIR"
-  TO_ABS=$(cd "$TO_DIR" && pwd -P)
-  mkdir -p "${TO_ABS}/${DATA_PATH_V}"
-  log_info "正在复制数据目录 ${DISK_CHECK_PATH} → ${TO_ABS}/${DATA_PATH_V} ..."
-  rsync -a "${DISK_CHECK_PATH}/" "${TO_ABS}/${DATA_PATH_V}/" \
-    || die "复制数据失败（旧目录未改动），排查后可清理 ${TO_ABS} 重试"
-  log_ok "数据复制完成（旧目录已保留: ${LEGACY_ABS}）"
-  DEST_DIR="$TO_ABS"
-else
-  DEST_DIR="$LEGACY_DIR"
-fi
+DEST_DIR="$LEGACY_DIR"
 
 # ---------------- 14. 生成新配置文件 ----------------
 log_info "正在生成 docker-v2 配置文件到 ${DEST_DIR} ..."
@@ -403,11 +354,7 @@ validate_env "$ENV_FILE" || die "生成的 .env 校验失败（旧版容器已�
 render_check "$DEST_DIR"
 
 rollback_hint() {
-  if [ "$SNAPSHOT" -eq 1 ]; then
-    printf '恢复旧版及迁移前数据: %q %q --rollback %q\n' "$SCRIPT_DIR/upgrade.sh" "$LEGACY_ABS" "$BACKUP_DIR"
-  else
-    echo "本次仅备份配置。回到旧版需要另行恢复迁移前的数据，请勿直接用旧版服务加载新版数据。"
-  fi
+  printf '回滚业务版本并保留当前数据: %q %q --rollback %q\n' "$SCRIPT_DIR/upgrade.sh" "$LEGACY_ABS" "$BACKUP_DIR"
 }
 
 verify_local_images "$DEST_DIR" \
@@ -427,18 +374,13 @@ apply_system_log_ttl "$DEST_DIR"
 echo
 echo "${green}${bold}迁移完成: 旧版 Docker v${LEGACY_VERSION:-未知} → docker-v2 v${TARGET_VERSION}${reset}"
 print_access_urls "$EXPOSE_PORT_V"
-if [ -n "$TO_DIR" ]; then
-  echo "📁 运行目录: ${DEST_DIR}（数据目录 ${DATA_PATH_V}，已复制到新目录）"
-else
-  echo "📁 运行目录: ${DEST_DIR}（数据目录 ${DATA_PATH_V}，原地保留）"
-fi
+echo "📁 运行目录: $DEST_DIR（数据目录 $DATA_PATH_V，原地保留）"
 echo "🧰 迁移备份: ${BACKUP_DIR}"
 echo
 echo "${bold}----- 后续操作 -----${reset}"
 echo "  1. 状态检查:     ${SCRIPT_DIR}/check.sh ${DEST_DIR}"
 echo "  2. 稳定运行后可清理旧版遗留数据卷:"
 echo "       docker volume rm swanlab-house fluent-bit"
-[ -n "$TO_DIR" ] && echo "  3. 旧目录 ${LEGACY_ABS} 已原样保留（如需切回旧版，请先在 ${DEST_DIR} 执行 docker compose down）"
 echo
 echo "${bold}----- 回滚方法（如需恢复旧版）-----${reset}"
 rollback_hint

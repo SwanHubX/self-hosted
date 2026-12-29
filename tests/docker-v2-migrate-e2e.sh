@@ -44,7 +44,7 @@ EXPECTED_VERSION=$(sed -n 's/^SWANLAB_VERSION=//p' "${APP}/.env.example")
 upgrade_args=(--offline)
 if [ "$entrypoint" = roundtrip ]; then
   EXPECTED_VERSION=3.8.1
-  upgrade_args+=(--snapshot --version "$EXPECTED_VERSION")
+  upgrade_args+=(--version "$EXPECTED_VERSION")
 fi
 export EXPECTED_VERSION
 
@@ -61,30 +61,21 @@ shift || true
 case "${command}" in
   info) exit 0 ;;
   context) exit 0 ;;
-  ps)
-    pattern=""
-    for arg in "$@"; do
-      case "${arg}" in name=^/*) pattern="${arg#name=^/}" ;; esac
-    done
-    if [ -n "${pattern}" ]; then printf '%s\n' "${pattern%\$}"; fi
-    exit 0
-    ;;
+  ps) exit 0 ;;
   compose)
     joined=" $* "
     case "${joined}" in
-      *" exec "*" redis-cli "*" DBSIZE "*) printf '3\n' ;;
-      *" exec "*" clickhouse-client "*"SELECT sum(rows)"*) printf '42\n' ;;
-      *" exec "*" clickhouse-client "*"system.tables"*) : ;;
+      *" ps --status running -q "*) echo fake-container ;;
       *" version --short "*) printf '5.0.0\n' ;;
       *" config --images "*) printf 'repo.swanlab.cn/self-hosted/swanlab-server:v%s\n' "$EXPECTED_VERSION" ;;
       *" config --services "*) printf 'vector-1\n' ;;
+      *" config --hash "*)
+        echo 'postgres pg'
+        echo 'redis redis'
+        echo 'minio minio'
+        echo 'clickhouse ch' ;;
+      *" ps -aq vector-1 "*) if [ -z "${NO_VECTOR:-}" ]; then echo fake-container; fi ;;
       *" ps -aq "*) printf 'fake-container\n' ;;
-    esac
-    exit 0
-    ;;
-  exec)
-    joined=" $* "
-    case "${joined}" in
       *" redis-cli "*" DBSIZE "*) printf '3\n' ;;
       *" redis-cli "*" CONFIG GET appendonly "*)
         if [ -f "${FAKE_REDIS_AOF_STATE:?}" ]; then printf 'appendonly\nyes\n'; else printf 'appendonly\nno\n'; fi
@@ -192,8 +183,8 @@ done
 
 # Redis 在线开启 AOF、刷盘、停写、落盘与启动顺序均有调用证据。
 for expected in \
-  'exec swanlab-redis redis-cli --raw CONFIG SET appendonly yes' \
-  'exec swanlab-redis redis-cli --raw SAVE' \
+  'exec -T redis redis-cli --raw CONFIG SET appendonly yes' \
+  'exec -T redis redis-cli --raw SAVE' \
   'compose stop swanlab-house swanlab-server' \
   'compose up -d'; do
   grep -F "${expected}" "${DOCKER_CALLS}" >/dev/null || fail "迁移流程缺少关键步骤: ${expected}"
@@ -204,19 +195,23 @@ if [ "$entrypoint" = roundtrip ]; then
   export PATH="${TMP_DIR}/bin:${PATH}"
   printf 'after migration\n' > "$DATA_DIR/redis/dump.rdb"
   cat >> "$APP/lib/common.sh" <<'MOCK'
-wait_vector_buffers_drained() { echo drained >> "$DOCKER_CALLS"; return 1; }
+wait_vector_buffers_drained() { echo drain >> "$DOCKER_CALLS"; return "${DRAIN_RESULT:-0}"; }
 MOCK
   : > "$DOCKER_CALLS"
-  mv "$backup/data" "$backup/offline"
-  if printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
-    fail "缺少数据快照时不应跨架构恢复"
-  fi
-  mv "$backup/offline" "$backup/data"
+  [ ! -e "$backup/data" ] || fail "迁移不应复制数据目录"
   touch "$RUN_DIR/docker-compose.override.yml"
   if printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
     fail "携带覆盖文件不应跨架构回滚"
   fi
   mv "$RUN_DIR/docker-compose.override.yml" "$TMP_DIR/"
+  # 镜像校验失败时，新版还没有创建任何 Vector 实例或缓冲目录。
+  cp -R "$RUN_DIR" "$TMP_DIR/before-start"
+  printf 'y\n' | NO_VECTOR=1 bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o
+  if grep -Fx drain "$DOCKER_CALLS"; then fail "首次启动前不应依赖 Vector"; fi
+  grep -Fx 'after migration' "$DATA_DIR/redis/dump.rdb"
+  mv "$RUN_DIR" "$TMP_DIR/restored"
+  mv "$TMP_DIR/before-start" "$RUN_DIR"
+  : > "$DOCKER_CALLS"
   mkdir -p "$DATA_DIR/vector-1"
   echo pending > "$DATA_DIR/vector-1/buffer"
   cp "$RUN_DIR/.env" "$TMP_DIR/v2.env"
@@ -224,17 +219,30 @@ MOCK
   if printf 'n\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" > "$TMP_DIR/warnings" 2>&1; then
     fail "取消回滚应中止"
   fi
-  for item in 实验上传 项目和实验 文件 指标 迁移前的地址 实例数量 pre-rollback 不会补发; do
+  for item in 实验上传 保留当前数据库 文件 指标 端口 实例数量 无法加载; do
     grep -F "$item" "$TMP_DIR/warnings" >/dev/null || fail "确认前未说明 $item"
   done
   if grep -E 'compose (stop|down)'  "$DOCKER_CALLS"; then fail "确认前不应停止服务"; fi
+  if printf 'y\n' | DRAIN_RESULT=1 bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o; then
+    fail "指标未排空时不应切换"
+  fi
+  grep -Fx 'compose start swanlab-house' "$DOCKER_CALLS"
+  if grep -E 'compose (down|rm)' "$DOCKER_CALLS"; then fail "排空失败后不应移除容器"; fi
+  cmp "$RUN_DIR/.env" "$TMP_DIR/v2.env"
+  mv "$RUN_DIR"/backups/pre-rollback-* "$TMP_DIR/aborted"
+  : > "$DOCKER_CALLS"
   printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o
-  cmp "$legacy_compose" "$RUN_DIR/docker-compose.yaml"
-  grep -Fx 'legacy-redis-marker' "$DATA_DIR/redis/dump.rdb"
-  grep -Fx 'after migration' "$RUN_DIR"/backups/pre-rollback-*/data/redis/dump.rdb
-  if grep -E 'drained|compose (stop|exec)' "$DOCKER_CALLS"; then fail "快照恢复不应依赖运行中的服务"; fi
-  grep -Fx 'compose down' "$DOCKER_CALLS"
-  grep -Fx pending "$RUN_DIR"/backups/pre-rollback-*/data/vector-1/buffer
+  grep -Fx 'after migration' "$DATA_DIR/redis/dump.rdb"
+  grep -Fx 'drain' "$DOCKER_CALLS"
+  grep -Fx 'compose up -d --pull never --no-recreate' "$DOCKER_CALLS"
+  if grep -E 'compose down|compose (stop|rm) .* (redis|clickhouse|minio|postgres)( |$)' "$DOCKER_CALLS"; then
+    fail "回滚不应停止或移除数据服务"
+  fi
+  grep -F 'swanlab-server:v3.5.0' "$RUN_DIR/docker-compose.yaml"
+  grep -F 'redis-stack:7.4.0-v8' "$RUN_DIR/docker-compose.yaml"
+  grep -F 'minio/minio:RELEASE.2025-09-07' "$RUN_DIR/docker-compose.yaml"
+  if grep -q 'prisma migrate' "$RUN_DIR/docker-compose.yaml"; then fail "回滚不应运行旧版数据库迁移"; fi
+  grep -Fx pending "$DATA_DIR/vector-1/buffer"
   cmp "$TMP_DIR/v2.env" "$RUN_DIR"/backups/pre-rollback-*/.env
   cmp "$TMP_DIR/v2.vector" "$RUN_DIR"/backups/pre-rollback-*/docker-compose.vector.yaml
   [ ! -e "$RUN_DIR/docker-compose.vector.yaml" ] || fail "残留 Vector 编排"

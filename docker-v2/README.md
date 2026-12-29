@@ -107,8 +107,7 @@ cd self-hosted/docker-v2
 | `--check` | 只执行升级前检查，不修改部署。可用于非交互环境。 |
 | `--version X.Y.Z` | 指定目标版本，格式为三段数字，例如 `3.7.0`。省略时使用当前模板 `.env.example` 中的版本。 |
 | `--offline`、`-o` | 离线升级，跳过镜像拉取并检查本机是否已有所需镜像。 |
-| `--snapshot` | 仅用于迁移。停服后复制本机 `data/`，以便日后自动回滚到旧版 Docker。 |
-| `--rollback 备份目录` | 按备份恢复配置和镜像版本。从 docker-v2 回到旧版 Docker 时还会恢复数据快照。不能与 `--version` 同用。 |
+| `--rollback 备份目录` | 按备份恢复配置和镜像版本。保留当前数据。不能与 `--version` 同用。 |
 
 常见用法：
 
@@ -139,18 +138,16 @@ cd self-hosted/docker-v2
 # 保留旧架构
 ./upgrade.sh ./swanlab --version 3.6.4
 
-# 迁移到 docker-v2，并保留回到旧版所需的数据快照
-./upgrade.sh ./swanlab --version 3.7.0 --snapshot
+# 迁移到 docker-v2，自动备份旧版配置
+./upgrade.sh ./swanlab --version 3.7.0
 
 # 如需回到旧版，使用迁移时输出的备份目录
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-migrate-<时间戳>
 ```
 
-**跨架构回滚会将 PostgreSQL、ClickHouse、Redis 和 MinIO 恢复到迁移时的状态。** 迁移后的写入会保留在 `backups/pre-rollback-<时间戳>/data` 中，恢复后的服务看不到这些写入。只能使用同一运行目录下的原始迁移快照。
+**回滚保留当前实验、指标和文件，不会找回已删除的数据。** 请使用同一运行目录下的原始迁移备份。脚本恢复旧版业务和网关配置，PostgreSQL、Redis、ClickHouse 和 MinIO 继续使用当前版本和数据。备份只包含配置。
 
-回滚会恢复迁移前的 `.env` 和 `docker-compose.yaml`，移除 `docker-compose.vector.yaml`，旧版不再加载新版 `config/`。回滚不等待 Vector 排空。当前配置和未发送的磁盘缓冲保存在回滚前备份中，Fluent Bit 不会自动补发。
-
-快照要求使用默认 `./data` 目录、没有 Compose 覆盖文件，且执行用户有权限复制文件并保留属主。请为停服复制安排维护窗口，迁移和回滚时各需额外预留一份完整数据的空间。未加 `--snapshot` 时只备份配置，无法自动跨架构回滚。同架构回滚只恢复配置和镜像版本，不撤销数据库迁移。
+回滚前请暂停上报。脚本会等待缓存中的指标写入 ClickHouse，无法确认写入完成时会中止回滚。回滚后访问端口可能改变，旧版可能无法显示新版创建的部分图表和指标，相关分组也可能无法加载。
 
 ## 运行目录中的重要文件
 

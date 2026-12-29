@@ -136,28 +136,15 @@ check_no_cross_arch_override() {
   done
 }
 
-# 快照恢复通过切换本地 data 目录完成，不能替换外部路径或符号链接。
-check_snapshot_layout() {
-  local dir="$1" path part
-  path=$(env_get DATA_PATH "$dir/.env")
-  case "${path:-./data}" in
-    data|./data) ;;
-    *) die "快照仅支持默认 DATA_PATH=./data" ;;
-  esac
-  [ ! -L "$dir/backups" ] \
-    || die "快照不支持链接的备份目录"
-  for part in data data/postgres data/postgres/data data/redis data/clickhouse data/minio; do
-    [ -d "$dir/$part" ] && [ ! -L "$dir/$part" ] || die "快照目录缺失或为链接: $dir/$part"
-  done
-  [ -f "$dir/data/postgres/data/PG_VERSION" ] || die "快照缺少 PostgreSQL 数据"
-}
-
 # create-buckets 正常退出后不再运行，只等待旧版常驻服务就绪。
 start_legacy_services() {
-  local dir="$1" container status deadline
-  (cd "$dir" && docker compose up -d --pull never) || return 1
+  local dir="$1" container status deadline service
+  shift
+  (cd "$dir" && docker compose up -d --pull never "$@") || return 1
   deadline=$((SECONDS + 300))
-  for container in swanlab-{postgres,redis,clickhouse,minio,fluentbit,server,house,cloud,next,traefik}; do
+  for service in postgres redis clickhouse minio fluent-bit swanlab-server swanlab-house swanlab-cloud swanlab-next traefik; do
+    container=$(cd "$dir" && docker compose ps -aq "$service") || return 1
+    [ -n "$container" ] || return 1
     while true; do
       status=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container") || return 1
       case "$status" in
@@ -181,11 +168,9 @@ project_containers_within_legacy_compose() {
 
 check_legacy_migration_runtime() {
   local dir="$1" project="$2" c running
-  local containers="swanlab-postgres swanlab-redis swanlab-clickhouse swanlab-minio swanlab-fluentbit swanlab-house swanlab-server"
-  for c in $containers; do
-    running=$(docker ps --filter "name=^/${c}$" --format '{{.Names}}' 2>/dev/null) || die "无法查询旧版容器 $c"
-    [ "$running" = "$c" ] \
-      || die "旧版容器 ${c} 未运行。迁移前请确保旧版所有服务正常启动（可在 ${dir} 执行 docker compose up -d 后重试）"
+  for c in postgres redis clickhouse minio fluent-bit swanlab-house swanlab-server; do
+    running=$(cd "$dir" && docker compose ps --status running -q "$c") || die "无法查询旧版服务 $c"
+    [ -n "$running" ] || die "旧版服务 ${c} 未运行。请在 $dir 执行 docker compose up -d 后重试"
   done
 
   if foreign_project_container "$dir" "$project"; then

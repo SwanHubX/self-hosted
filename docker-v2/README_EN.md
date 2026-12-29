@@ -107,8 +107,7 @@ An upgrade may briefly interrupt service, so schedule a maintenance window. Upgr
 | `--check` | Runs pre-upgrade checks only and does not change the deployment. This can be used in a non-interactive environment. |
 | `--version X.Y.Z` | Selects the target version, using three numeric components such as `3.7.0`. If omitted, the version in the current `.env.example` template is used. |
 | `--offline`, `-o` | Upgrades offline by skipping image pulls and checking for the required images on the host. |
-| `--snapshot` | During migration only, copy the local `data/` directory after stopping services. Required for automatic rollback to legacy Docker. |
-| `--rollback BACKUP_DIRECTORY` | Restore configuration and image versions from a backup. Returning from docker-v2 to legacy Docker also restores the data snapshot. Cannot be combined with `--version`. |
+| `--rollback BACKUP_DIRECTORY` | Restore configuration and image versions from a backup. Current data is retained. Cannot be combined with `--version`. |
 
 Common commands:
 
@@ -137,15 +136,13 @@ On a legacy deployment, targets below 3.7.0 keep Fluent Bit. Targets starting at
 
 ```bash
 ./upgrade.sh ./swanlab --version 3.6.4
-./upgrade.sh ./swanlab --version 3.7.0 --snapshot
+./upgrade.sh ./swanlab --version 3.7.0
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-migrate-<timestamp>
 ```
 
-**Returning to legacy Docker restores PostgreSQL, ClickHouse, Redis and MinIO to the migration point.** Later writes are kept separately in `backups/pre-rollback-<timestamp>/data` and are no longer visible to the restored services. Use the original migration backup in the same run directory. Configuration-only backups cannot be used for this operation.
+**Rollback keeps current experiments, metrics and files.** It restores the old application and gateway configuration from the original migration backup in this run directory. PostgreSQL, Redis, ClickHouse and MinIO keep their current versions and data. Deleted data is not restored.
 
-Rollback restores the original `.env` and `docker-compose.yaml`, removes `docker-compose.vector.yaml` and stops using the docker-v2 `config/` directory. It skips Vector draining. The pre-rollback backup retains the current configuration and on-disk buffers. Fluent Bit cannot replay those buffers automatically.
-
-Snapshots require the default `./data` directory, no Compose override and permission to copy files with ownership intact. Allow downtime for the copy and space for one extra full copy at migration and another at rollback. Without `--snapshot`, migration backs up configuration only. Same-architecture rollback never reverses database migrations.
+Pause uploads first. The script waits for buffered metrics to reach ClickHouse before switching. If it cannot confirm delivery, it stops the rollback. The port may change. Older versions may fail to display charts or entire sections that use newer features. The backup contains configuration only.
 
 ## Important files in the run directory
 

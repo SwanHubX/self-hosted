@@ -207,10 +207,8 @@ docker() {
   case "$*" in
     "compose version --short") echo "${TEST_COMPOSE_VERSION:-5.0.0}" ;;
     info) return "${TEST_DOCKER_STATUS:-0}" ;;
-    "ps --filter name="*)
-      local name=${3#*/}
-      name=${name%?}
-      if [ "$name" != "${TEST_STOPPED:-}" ]; then echo "$name"; fi ;;
+    "compose ps --status running -q "*)
+      if [ "$6" != "${TEST_STOPPED:-}" ]; then echo "$6"; fi ;;
     "ps -a --filter label=com.docker.compose.project=swanlab"*) echo "${TEST_PROJECT_ID:-}" ;;
     inspect*working_dir*) echo /other ;;
     inspect*com.docker.compose.service*) echo "${TEST_SERVICE:-gateway}" ;;
@@ -283,6 +281,7 @@ docker() {
     "compose version --short") echo 5.0.0 ;;
     "compose config --images") echo repo.swanlab.cn/self-hosted/swanlab-server:v3.6.4 ;;
     "compose pull") exit 1 ;;
+    "compose ps -aq "*) echo fake-container ;;
     "compose up "*"--wait"*) return 1 ;; # create-buckets 成功后正常退出
     "inspect "*) echo "running healthy" ;;
   esac
