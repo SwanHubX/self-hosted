@@ -94,7 +94,7 @@ Switching to external services updates connection settings only. It does not mig
 
 ## Upgrade and rollback
 
-An upgrade may briefly interrupt service, so schedule a maintenance window. A regular upgrade must run in an interactive terminal and requires confirmation. In a non-interactive environment, only `--check` is available.
+An upgrade may briefly interrupt service, so schedule a maintenance window. Upgrades and rollbacks require confirmation in an interactive terminal. In a non-interactive environment, only `--check` is available.
 
 ### Upgrade script arguments
 

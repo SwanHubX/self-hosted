@@ -107,6 +107,11 @@ if [ -n "$ROLLBACK_DIR" ]; then
   (cd "$TARGET_DIR" && docker compose --project-directory "$TARGET_DIR" --env-file "${ROLLBACK_DIR}/.env" \
     "${ROLLBACK_COMPOSE[@]}" config --quiet) \
     || die "备份的 Compose 配置校验失败，当前配置未修改"
+  log_info "运行目录: ${TARGET_DIR}"
+  log_info "回滚备份: ${ROLLBACK_DIR}"
+  read -r -p "回滚将暂停写入、恢复配置和镜像版本并重启服务，不会回退数据库。继续? (y/N): " CONFIRM || die "已取消"
+  [[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
+
   log_info "正在暂停数据写入，确认 Vector 缓冲发送完成后执行回滚..."
   pause_house "$TARGET_DIR" || die "暂停数据写入失败，当前配置未修改"
   wait_vector_buffers_drained "$TARGET_DIR" \
