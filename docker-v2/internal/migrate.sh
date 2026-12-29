@@ -98,6 +98,7 @@ confirm_or_die() {
 LEGACY_COMPOSE="${LEGACY_DIR}/docker-compose.yaml"
 LEGACY_ENV="${LEGACY_DIR}/.env"
 validate_legacy_deployment "$LEGACY_DIR"
+check_no_cross_arch_override "$LEGACY_DIR"
 LEGACY_ABS=$(cd "$LEGACY_DIR" && pwd -P)
 
 # 读取旧版凭据与配置
@@ -186,11 +187,9 @@ trap - EXIT
 # ---------------- 8. 备份旧版配置 ----------------
 BACKUP_DIR="${LEGACY_ABS}/backups/pre-migrate-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$LEGACY_ABS/backups" && mkdir -m 700 "$BACKUP_DIR" || die "无法创建迁移备份"
-for file in fluent-bit.conf docker-compose.override.yaml; do
-  if [ -f "$LEGACY_ABS/$file" ]; then
-    cp "$LEGACY_ABS/$file" "$BACKUP_DIR/" || die "备份 $file 失败"
-  fi
-done
+if [ -f "$LEGACY_ABS/fluent-bit.conf" ]; then
+  cp "$LEGACY_ABS/fluent-bit.conf" "$BACKUP_DIR/" || die "备份 fluent-bit.conf 失败"
+fi
 cp "$LEGACY_COMPOSE" "$LEGACY_ENV" "$BACKUP_DIR/" \
   || die "备份配置失败（${BACKUP_DIR}），旧版部署未受影响"
 {

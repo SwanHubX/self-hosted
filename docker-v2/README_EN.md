@@ -127,9 +127,11 @@ Common commands:
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<timestamp>
 ```
 
-The upgrade creates a configuration backup first. Put custom Compose settings, such as image overrides, in `docker-compose.override.yaml` in the run directory. The upgrade preserves this file.
+The upgrade creates a configuration backup first. Put custom Compose settings, such as image overrides, in `docker-compose.override.yaml` in the run directory. Upgrades within the same architecture preserve this file.
 
 ### Legacy Docker upgrades and rollback
+
+Before migrating or rolling back across architectures, back up any Compose override file, move it out of the run directory and verify the base configuration. Reapply customizations for the target architecture after the switch.
 
 On a legacy deployment, targets below 3.7.0 keep Fluent Bit. Targets starting at 3.7.0 migrate the deployment to docker-v2 in place. A docker-v2 installation cannot run older images via `--version`.
 
@@ -140,6 +142,8 @@ On a legacy deployment, targets below 3.7.0 keep Fluent Bit. Targets starting at
 ```
 
 **Returning to legacy Docker restores PostgreSQL, ClickHouse, Redis and MinIO to the migration point.** Later writes are kept separately in `backups/pre-rollback-<timestamp>/data` and are no longer visible to the restored services. Use the original migration backup in the same run directory. Configuration-only backups cannot be used for this operation.
+
+Rollback restores the original `.env` and `docker-compose.yaml`, removes `docker-compose.vector.yaml` and stops using the docker-v2 `config/` directory. It skips Vector draining. The pre-rollback backup retains the current configuration and on-disk buffers. Fluent Bit cannot replay those buffers automatically.
 
 Snapshots require the default `./data` directory, no Compose override and permission to copy files with ownership intact. Allow downtime for the copy and space for one extra full copy at migration and another at rollback. Without `--snapshot`, migration backs up configuration only. Same-architecture rollback never reverses database migrations.
 

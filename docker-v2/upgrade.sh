@@ -11,7 +11,7 @@
 #   --rollback <dir>    同架构恢复配置；跨架构同时恢复迁移前数据
 #
 # 注意：升级会短暂中断服务，请在维护窗口执行。
-# 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，升级会自动保留。
+# 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，同架构升级会保留，跨架构迁移和回滚不支持。
 set -o pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -87,6 +87,7 @@ if [ -z "$ROLLBACK_DIR" ]; then
     exit 0
   fi
   if [ "$UPGRADE_STATE" = "legacy" ]; then
+    check_no_cross_arch_override "$TARGET_DIR"
     if [ "$CHECK_ONLY" -eq 1 ]; then
       validate_legacy_deployment "$TARGET_DIR"
       require_compose_v5

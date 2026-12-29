@@ -127,9 +127,11 @@ cd self-hosted/docker-v2
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<时间戳>
 ```
 
-升级开始前会备份配置。自定义 Compose 配置（例如镜像覆盖）应放在运行目录的 `docker-compose.override.yaml` 中，升级会保留该文件。
+升级开始前会备份配置。自定义 Compose 配置（例如镜像覆盖）应放在运行目录的 `docker-compose.override.yaml` 中，同架构升级会保留该文件。
 
 ### 旧版 Docker 升级与回滚
+
+跨架构迁移和回滚均不支持 Compose 覆盖文件。请先另行备份并移出运行目录，确认基础配置可用。切换完成后按目标架构重新配置。
 
 旧版部署升级到 3.7.0 之前的版本时保留 Fluent Bit。目标为 3.7.0 或更高版本时，脚本会在原目录迁移到 docker-v2。已使用 docker-v2 的部署不能通过 `--version` 直接运行旧版镜像。
 
@@ -145,6 +147,8 @@ cd self-hosted/docker-v2
 ```
 
 **跨架构回滚会将 PostgreSQL、ClickHouse、Redis 和 MinIO 恢复到迁移时的状态。** 迁移后的写入会保留在 `backups/pre-rollback-<时间戳>/data` 中，恢复后的服务看不到这些写入。只能使用同一运行目录下的原始迁移快照。
+
+回滚会恢复迁移前的 `.env` 和 `docker-compose.yaml`，移除 `docker-compose.vector.yaml`，旧版不再加载新版 `config/`。回滚不等待 Vector 排空。当前配置和未发送的磁盘缓冲保存在回滚前备份中，Fluent Bit 不会自动补发。
 
 快照要求使用默认 `./data` 目录、没有 Compose 覆盖文件，且执行用户有权限复制文件并保留属主。请为停服复制安排维护窗口，迁移和回滚时各需额外预留一份完整数据的空间。未加 `--snapshot` 时只备份配置，无法自动跨架构回滚。同架构回滚只恢复配置和镜像版本，不撤销数据库迁移。
 

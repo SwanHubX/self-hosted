@@ -248,6 +248,16 @@ mv "${LEGACY}/.env.orig" "${LEGACY}/.env"
 TEST_COMPOSE_VERSION=2.0.0 assert_legacy_check_fails "docker compose >= v5.0"
 TEST_DOCKER_STATUS=1 assert_legacy_check_fails "无法连接 Docker"
 
+for override in {docker-compose,compose}.override.{yaml,yml}; do
+  touch "$LEGACY/$override"
+  assert_legacy_check_fails "$override"
+  if printf 'y\n' | bash "$APP/upgrade.sh" "$LEGACY" > "$TMP_DIR/override.out" 2>&1; then
+    fail "携带 $override 不应进入迁移"
+  fi
+  grep -F "$override" "$TMP_DIR/override.out" >/dev/null || fail "未提示移出覆盖文件"
+  mv "$LEGACY/$override" "$TMP_DIR/$override"
+done
+
 TEST_STOPPED=swanlab-server assert_legacy_check_fails "swanlab-server 未运行"
 TEST_PROJECT_ID=foreign assert_legacy_check_fails "其他目录存在同名项目"
 TEST_PROJECT_ID=moved TEST_SERVICE=postgres bash "$APP/upgrade.sh" "$LEGACY" --check >/dev/null \

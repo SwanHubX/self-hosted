@@ -204,7 +204,7 @@ if [ "$entrypoint" = roundtrip ]; then
   export PATH="${TMP_DIR}/bin:${PATH}"
   printf 'after migration\n' > "$DATA_DIR/redis/dump.rdb"
   cat >> "$APP/lib/common.sh" <<'MOCK'
-wait_vector_buffers_drained() { echo drained >> "$DOCKER_CALLS"; }
+wait_vector_buffers_drained() { echo drained >> "$DOCKER_CALLS"; return 1; }
 MOCK
   : > "$DOCKER_CALLS"
   mv "$backup/data" "$backup/offline"
@@ -212,15 +212,31 @@ MOCK
     fail "缺少数据快照时不应跨架构恢复"
   fi
   mv "$backup/offline" "$backup/data"
-  if printf 'n\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
+  touch "$RUN_DIR/docker-compose.override.yml"
+  if printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
+    fail "携带覆盖文件不应跨架构回滚"
+  fi
+  mv "$RUN_DIR/docker-compose.override.yml" "$TMP_DIR/"
+  mkdir -p "$DATA_DIR/vector-1"
+  echo pending > "$DATA_DIR/vector-1/buffer"
+  cp "$RUN_DIR/.env" "$TMP_DIR/v2.env"
+  cp "$RUN_DIR/docker-compose.vector.yaml" "$TMP_DIR/v2.vector"
+  if printf 'n\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" > "$TMP_DIR/warnings" 2>&1; then
     fail "取消回滚应中止"
   fi
-  if grep -E 'compose (stop|down)' "$DOCKER_CALLS"; then fail "确认前不应停止服务"; fi
+  for item in .env docker-compose.yaml docker-compose.vector.yaml config/ pre-rollback 未发送; do
+    grep -F "$item" "$TMP_DIR/warnings" >/dev/null || fail "确认前未说明 $item"
+  done
+  if grep -E 'compose (stop|down)'  "$DOCKER_CALLS"; then fail "确认前不应停止服务"; fi
   printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o
   cmp "$legacy_compose" "$RUN_DIR/docker-compose.yaml"
   grep -Fx 'legacy-redis-marker' "$DATA_DIR/redis/dump.rdb"
   grep -Fx 'after migration' "$RUN_DIR"/backups/pre-rollback-*/data/redis/dump.rdb
-  grep -Fx 'drained' "$DOCKER_CALLS"
+  if grep -E 'drained|compose (stop|exec)' "$DOCKER_CALLS"; then fail "快照恢复不应依赖运行中的服务"; fi
+  grep -Fx 'compose down' "$DOCKER_CALLS"
+  grep -Fx pending "$RUN_DIR"/backups/pre-rollback-*/data/vector-1/buffer
+  cmp "$TMP_DIR/v2.env" "$RUN_DIR"/backups/pre-rollback-*/.env
+  cmp "$TMP_DIR/v2.vector" "$RUN_DIR"/backups/pre-rollback-*/docker-compose.vector.yaml
   [ ! -e "$RUN_DIR/docker-compose.vector.yaml" ] || fail "残留 Vector 编排"
 fi
 echo "docker-v2 legacy migration end-to-end test passed"

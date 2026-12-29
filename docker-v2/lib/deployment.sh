@@ -127,6 +127,15 @@ legacy_target_version() {
   [[ "$1" =~ ^([0-2]\.[0-9]+|3\.[0-6])\. ]]
 }
 
+check_no_cross_arch_override() {
+  local file
+  for file in "$1"/{docker-compose,compose}.override.{yaml,yml}; do
+    if [ -e "$file" ] || [ -L "$file" ]; then
+      die "跨架构迁移和回滚不支持覆盖文件：${file}。请先另行备份并移出运行目录，确认当前服务可使用基础配置，再重试。切换后需按目标架构重新配置，脚本不会继承该文件。"
+    fi
+  done
+}
+
 # 快照恢复通过切换本地 data 目录完成，不能替换外部路径或符号链接。
 check_snapshot_layout() {
   local dir="$1" path part
@@ -135,8 +144,8 @@ check_snapshot_layout() {
     data|./data) ;;
     *) die "快照仅支持默认 DATA_PATH=./data" ;;
   esac
-  [ ! -L "$dir/backups" ] && [ ! -f "$dir/docker-compose.override.yaml" ] \
-    || die "快照不支持链接的备份目录或自定义 Compose 覆盖文件"
+  [ ! -L "$dir/backups" ] \
+    || die "快照不支持链接的备份目录"
   for part in data data/postgres data/postgres/data data/redis data/clickhouse data/minio; do
     [ -d "$dir/$part" ] && [ ! -L "$dir/$part" ] || die "快照目录缺失或为链接: $dir/$part"
   done
