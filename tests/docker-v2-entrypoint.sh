@@ -30,6 +30,7 @@ PY_UPGRADE_TEST
 cp "${APP}/internal/migrate.sh" "${APP}/internal/migrate-real.sh"
 cat > "${APP}/internal/migrate.sh" <<'EOF'
 #!/usr/bin/env bash
+if [[ " $* " == *" --check "* ]]; then exec "$(dirname "$0")/migrate-real.sh" "$@"; fi
 printf '%s\n' "$@" >> "${MIGRATE_CAPTURE:?}"
 printf '%s\n' '---' >> "${MIGRATE_CAPTURE:?}"
 EOF
@@ -47,6 +48,11 @@ EXPOSE_PORT=8000
 EOF
   cat > "$1/docker-compose.yaml" <<'EOF'
 services:
+  traefik:
+    container_name: swanlab-traefik
+  swanlab-server:
+    command: pm2-runtime app.js
+    image: repo.swanlab.cn/self-hosted/swanlab-server:v3.5.0
   fluent-bit:
     container_name: swanlab-fluentbit
   postgres:
@@ -206,6 +212,7 @@ cat >> "${APP}/lib/common.sh" <<'EOF'
 docker() {
   case "$*" in
     "compose version --short") echo "${TEST_COMPOSE_VERSION:-5.0.0}" ;;
+    "compose config --quiet") return 0 ;;
     info) return "${TEST_DOCKER_STATUS:-0}" ;;
     "compose ps --status running -q "*)
       if [ "$6" != "${TEST_STOPPED:-}" ]; then echo "$6"; fi ;;
@@ -219,13 +226,13 @@ docker() {
 EOF
 
 # 旧版 .env 不包含 docker-v2 新变量，升级入口应先授权再直接分派迁移。
-# 使用 --yes 覆盖已确认的非交互路径，迁移执行器会捕获参数并返回成功。
+# 捕获分派参数，确认不跳过执行器的交互确认。
 : > "${MIGRATE_CAPTURE}"
 printf 'y\n' | env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" -o \
   >"${TMP_DIR}/upgrade-legacy-confirmed.out" 2>&1 \
   || fail "旧版部署确认后应直接迁移，不应被 docker-v2 .env 校验拦截"
 grep -F "${LEGACY}" "${MIGRATE_CAPTURE}" >/dev/null || fail "确认后未调用迁移执行器"
-grep -F -- "--yes" "${MIGRATE_CAPTURE}" >/dev/null || fail "升级入口未向迁移执行器传递确认"
+if grep -Fx -- "--yes" "$MIGRATE_CAPTURE"; then fail "迁移前应由执行器在预检后确认"; fi
 if grep -F "SWANLAB_VERSION 不能为空" "${TMP_DIR}/upgrade-legacy-confirmed.out" >/dev/null; then
   fail "旧版 .env 不应进入 docker-v2 配置校验"
 fi

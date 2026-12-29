@@ -95,6 +95,8 @@ The script backs up `.env` before changing the instance count.
 
 An upgrade may briefly interrupt service, so schedule a maintenance window. Upgrades and rollbacks require confirmation in an interactive terminal. In a non-interactive environment, only `--check` is available.
 
+Before confirmation, the script validates the target configuration and prepares the images. `--check` skips image downloads. If startup or health checks fail, the script tries once to restore the previous services. The command still returns an error. Database changes are not reversed. If recovery fails, use the backup path and commands printed in the terminal.
+
 ### Upgrade script arguments
 
 ```text

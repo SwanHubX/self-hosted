@@ -136,7 +136,35 @@ fi
 if block not in content:
     raise SystemExit("upgrade.sh TTY guard not found")
 script.write_text(content.replace(block, "", 1))
+executor = script.parent / "internal/migrate.sh"
+executor.write_text(executor.read_text().replace("if [ ! -t 0 ]; then", "if false; then"))
 PY
+  if [ "$entrypoint" = roundtrip ]; then
+    cp "$RUN_DIR/.env" "$TMP_DIR/valid.env"
+    echo 'VECTOR_BUFFER_MAX_SIZE=1' >> "$RUN_DIR/.env"
+    for option in --check --offline; do
+      if printf 'y\n' | PATH="$TMP_DIR/bin:$PATH" bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" "$option" > "$TMP_DIR/invalid" 2>&1; then
+        fail "无效的最终配置应阻止迁移"
+      fi
+      grep -F VECTOR_BUFFER_MAX_SIZE "$TMP_DIR/invalid" || fail "未校验继承的配置"
+    done
+    if grep -E 'compose (stop|down|pull)|CONFIG SET' "$DOCKER_CALLS"; then fail "无效配置不应改变部署"; fi
+    mv "$TMP_DIR/valid.env" "$RUN_DIR/.env"
+    # 模拟新业务启动失败，恢复旧版时不能降级已启动的数据服务。
+    cp -R "$RUN_DIR" "$TMP_DIR/fail-migrate"
+    cat >> "$APP/lib/common.sh" <<'MOCK'
+if [ "${FAIL_MIGRATE:-0}" = 1 ]; then compose_up() { return 1; }; fi
+MOCK
+    if printf 'y\n' | PATH="$TMP_DIR/bin:$PATH" FAIL_MIGRATE=1 bash "$ENTRYPOINT_SCRIPT" "$TMP_DIR/fail-migrate" -o > "$TMP_DIR/recovered" 2>&1; then
+      fail "失败的迁移不应返回成功"
+    fi
+    grep -F '已恢复原服务' "$TMP_DIR/recovered" || { cat "$TMP_DIR/recovered"; fail "未恢复旧版业务"; }
+    grep -F 'swanlab-server:v3.5.0' "$TMP_DIR/fail-migrate/docker-compose.yaml"
+    grep -F 'redis-stack:7.4.0-v8' "$TMP_DIR/fail-migrate/docker-compose.yaml"
+    grep -Fx legacy-redis-marker "$TMP_DIR/fail-migrate/data/redis/dump.rdb"
+    mv "$FAKE_REDIS_AOF_STATE" "$TMP_DIR/failed-aof"
+    : > "$DOCKER_CALLS"
+  fi
   printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" "${upgrade_args[@]}" \
     || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
 fi
@@ -197,6 +225,35 @@ if [ "$entrypoint" = roundtrip ]; then
   cat >> "$APP/lib/common.sh" <<'MOCK'
 wait_vector_buffers_drained() { echo drain >> "$DOCKER_CALLS"; return "${DRAIN_RESULT:-0}"; }
 MOCK
+  # 同架构回滚：排空失败恢复写入；健康检查失败只恢复一次。
+  cp -R "$RUN_DIR" "$TMP_DIR/v2-target"
+  cp -R "$RUN_DIR" "$TMP_DIR/v2-backup"
+  echo 'SWANLAB_VERSION=3.7.0' >> "$TMP_DIR/v2-backup/.env"
+  cat >> "$APP/lib/common.sh" <<'MOCK'
+if [ -n "${FAIL_HEALTH:-}" ]; then
+  wait_services_healthy() {
+    echo health >> "$DOCKER_CALLS"
+    [ "$FAIL_HEALTH" = target ] && [ "$(env_get SWANLAB_VERSION "$1/.env")" = "$EXPECTED_VERSION" ]
+  }
+fi
+MOCK
+  for failure in drain target both; do
+    : > "$DOCKER_CALLS"
+    result=0
+    if [ "$failure" = drain ]; then result=1; fi
+    if printf 'y\n' | DRAIN_RESULT="$result" FAIL_HEALTH="$failure" bash "$ENTRYPOINT_SCRIPT" "$TMP_DIR/v2-target" --rollback "$TMP_DIR/v2-backup" -o > "$TMP_DIR/status" 2>&1; then
+      fail "失败的回滚返回成功"
+    fi
+    cmp "$RUN_DIR/.env" "$TMP_DIR/v2-target/.env"
+    case "$failure" in
+      drain) grep -Fx 'compose start swanlab-house' "$DOCKER_CALLS" ;;
+      target) grep -F '已恢复原服务' "$TMP_DIR/status" ;;
+      both)
+        grep -F '自动恢复失败' "$TMP_DIR/status"
+        grep -F ' up -d --pull never' "$TMP_DIR/status"
+        [ "$(grep -cx health "$DOCKER_CALLS")" = 2 ] || fail "恢复次数错误" ;;
+    esac
+  done
   : > "$DOCKER_CALLS"
   [ ! -e "$backup/data" ] || fail "迁移不应复制数据目录"
   touch "$RUN_DIR/docker-compose.override.yml"
@@ -229,6 +286,17 @@ MOCK
   grep -Fx 'compose start swanlab-house' "$DOCKER_CALLS"
   if grep -E 'compose (down|rm)' "$DOCKER_CALLS"; then fail "排空失败后不应移除容器"; fi
   cmp "$RUN_DIR/.env" "$TMP_DIR/v2.env"
+  mv "$RUN_DIR"/backups/pre-rollback-* "$TMP_DIR/drain-failed"
+  cat >> "$APP/lib/common.sh" <<'MOCK'
+if [ "${FAIL_LEGACY:-0}" = 1 ]; then start_legacy_services() { return 1; }; fi
+MOCK
+  if printf 'y\n' | FAIL_LEGACY=1 bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o > "$TMP_DIR/failed" 2>&1; then
+    fail "回滚失败后仍应返回失败"
+  fi
+  grep -F '已恢复原服务' "$TMP_DIR/failed" || { cat "$TMP_DIR/failed"; fail "未恢复新版"; }
+  cmp "$RUN_DIR/.env" "$TMP_DIR/v2.env"
+  cmp "$RUN_DIR/docker-compose.vector.yaml" "$TMP_DIR/v2.vector"
+  grep -Fx 'compose up -d --pull never' "$DOCKER_CALLS"
   mv "$RUN_DIR"/backups/pre-rollback-* "$TMP_DIR/aborted"
   : > "$DOCKER_CALLS"
   printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o
@@ -246,5 +314,12 @@ MOCK
   cmp "$TMP_DIR/v2.env" "$RUN_DIR"/backups/pre-rollback-*/.env
   cmp "$TMP_DIR/v2.vector" "$RUN_DIR"/backups/pre-rollback-*/docker-compose.vector.yaml
   [ ! -e "$RUN_DIR/docker-compose.vector.yaml" ] || fail "残留 Vector 编排"
+  mkdir "$TMP_DIR/before-repeat"
+  cp "$RUN_DIR"/backups/pre-rollback-*/{docker-compose.yaml,.env} "$TMP_DIR/before-repeat/"
+  # 用第一次回滚的输出再次生成旧版配置，路由只能出现一次。
+  bash -c 'source "$1/lib/common.sh"; source "$1/lib/transition.sh"
+    mkdir "$3/again"
+    prepare_legacy_app "$3" "$2" "$3/again"
+    [ "$(grep -c "legacy-storage.service=" "$3/again/docker-compose.yaml")" = 1 ]' _ "$APP" "$RUN_DIR" "$TMP_DIR/before-repeat" || fail "重复生成回滚配置失败"
 fi
 echo "docker-v2 legacy migration end-to-end test passed"

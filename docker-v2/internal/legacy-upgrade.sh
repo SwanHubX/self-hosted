@@ -5,12 +5,8 @@ validate_legacy_deployment "$TARGET_DIR"
 require_compose_v5
 docker info >/dev/null 2>&1 || die "无法连接 Docker"
 log_info "旧版 Docker 升级到 v${TARGET_VERSION}，保留 Fluent Bit，不迁移架构"
-[ "$CHECK_ONLY" -eq 0 ] || exit 0
-read -r -p "升级将重启 ${TARGET_DIR} 的服务，继续? (y/N): " CONFIRM || die "已取消"
-[[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
-
-WORK_DIR=$(mktemp -d)
-trap 'rm -rf "$WORK_DIR"' EXIT
+stage_transition
+WORK_DIR="$STAGE"
 COMPOSE_FILE="$WORK_DIR/docker-compose.yaml"
 cp "$TARGET_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$WORK_DIR/"
 if [ -f "$TARGET_DIR/docker-compose.override.yaml" ]; then
@@ -177,17 +173,11 @@ if ! grep -q 'fluent-bit.conf:/conf/fluent-bit.conf' "$COMPOSE_FILE"; then
   add_new_var fluent-bit volumes '- ./fluent-bit.conf:/conf/fluent-bit.conf:ro'
 fi
 grep -Fq "swanlab-server:v${TARGET_VERSION}" "$COMPOSE_FILE" || die "无法更新旧版镜像"
-(cd "$WORK_DIR" && docker compose config --quiet)
-pull_images "$WORK_DIR" "$OFFLINE" || die "目标镜像不可用"
+preflight_transition "$WORK_DIR" legacy
+[ "$CHECK_ONLY" -eq 0 ] || exit 0
+read -r -p "升级将重启 ${TARGET_DIR} 的服务，继续? (y/N): " CONFIRM || die "已取消"
+[[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
 
-BACKUP_DIR="$TARGET_DIR/backups/pre-upgrade-$(date +%Y%m%d%H%M%S)"
-mkdir -p "$TARGET_DIR/backups"
-mkdir -m 700 "$BACKUP_DIR"
-cp "$TARGET_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$BACKUP_DIR/"
-for file in fluent-bit.conf docker-compose.override.yaml; do
-  if [ -f "$TARGET_DIR/$file" ]; then cp "$TARGET_DIR/$file" "$BACKUP_DIR/"; fi
-done
-log_info "升级前配置已备份到 $BACKUP_DIR"
-cp "$COMPOSE_FILE" "$WORK_DIR/fluent-bit.conf" "$TARGET_DIR/"
-start_legacy_services "$TARGET_DIR" || die "启动失败，请使用 --rollback $BACKUP_DIR"
+backup_transition "$TARGET_DIR" upgrade
+run_transition "$TARGET_DIR" "$WORK_DIR" legacy
 log_ok "旧版 Docker 已升级至 v${TARGET_VERSION}"
