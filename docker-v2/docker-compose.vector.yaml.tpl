@@ -15,13 +15,12 @@ x-vector: &vector
   depends_on:
     clickhouse:
       condition: service_healthy
-      required: false
   environment:
-    CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
-    CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
-    CLICKHOUSE_USER: ${CLICKHOUSE_USER:-swanlab}
+    CLICKHOUSE_HOST: clickhouse
+    CLICKHOUSE_PORT: 8123
+    CLICKHOUSE_USER: swanlab
     CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
-    CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-app}
+    CLICKHOUSE_DB: app
     VECTOR_BUFFER_MAX_SIZE: ${VECTOR_BUFFER_MAX_SIZE:-10737418240}
   labels:
     - "traefik.enable=true"

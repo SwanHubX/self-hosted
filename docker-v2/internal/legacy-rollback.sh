@@ -13,8 +13,6 @@ case "$CURRENT_STATE" in
       || die "跨架构回滚需要本部署使用 --snapshot 生成的迁移备份"
     check_snapshot_layout "$TARGET_DIR"
     check_snapshot_layout "$ROLLBACK_DIR"
-    [ "$(env_get COMPOSE_PROFILES "$TARGET_DIR/.env")" = postgres,redis,clickhouse,minio ] \
-      || die "跨架构回滚不支持外接数据服务"
     ;;
   *) die "无法识别当前部署架构" ;;
 esac

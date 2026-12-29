@@ -97,6 +97,8 @@ detect_deployment_state() {
   fi
 }
 
+DATA_PASSWORD_KEYS=(POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD)
+
 validate_legacy_deployment() {
   local dir="$1" env_file="$1/.env" compose="$1/docker-compose.yaml" svc key
   { [ -f "$env_file" ] && [ -f "$compose" ]; } \
@@ -110,7 +112,7 @@ validate_legacy_deployment() {
       || die "旧版 docker-compose.yaml 缺少 ${svc} 服务，migrate.sh 仅支持数据服务全部本机部署的环境，详见 docker-v2/README.md"
   done
 
-  for key in POSTGRES_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD; do
+  for key in "${DATA_PASSWORD_KEYS[@]}"; do
     [ -n "$(env_get "$key" "$env_file")" ] || die "旧版 .env 缺少必要密码配置（${key}），无法迁移"
   done
 }

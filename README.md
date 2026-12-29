@@ -31,7 +31,7 @@ SwanLab 私有化部署方案，支持 Docker Compose、Kubernetes 及纯离线�
 
 ### Docker-v2 部署（新部署）
 
-从 3.7.0 起，部署命令统一从 `docker-v2` 目录运行。首次部署用 `install.sh`，已有部署统一用 `upgrade.sh` 升级。docker-v2 支持业务服务多副本、Vector 指标管道，数据层可按需外接。
+从 3.7.0 起，部署命令统一从 `docker-v2` 目录运行。首次部署用 `install.sh`，已有部署统一用 `upgrade.sh` 升级。docker-v2 支持业务服务多副本、Vector 指标管道，数据服务均在本机运行。
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,7 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、外接数据库、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)。旧版 `docker/` 不再提供安装入口。
+安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)。旧版 `docker/` 不再提供安装入口。
 
 ### Kubernetes 部署
 

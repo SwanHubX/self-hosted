@@ -31,7 +31,7 @@ Deploy SwanLab on your own infrastructure with Docker Compose, Kubernetes, or in
 
 ### Docker-v2 Fresh Deployment
 
-Starting with 3.7.0, run `install.sh` for fresh deployments and `upgrade.sh` for all upgrades from the `docker-v2` directory. docker-v2 supports multi-replica services, a Vector metrics pipeline, and optional external data services.
+Starting with 3.7.0, run `install.sh` for fresh deployments and `upgrade.sh` for all upgrades from the `docker-v2` directory. docker-v2 supports multi-replica services, a Vector metrics pipeline, and local data services.
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,7 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling, external databases, and offline deployment.
+Once installed, open `http://<server-ip>:8000`. See [docker-v2/README_EN.md](./docker-v2/README_EN.md) for scaling and offline deployment.
 
 ### Kubernetes
 

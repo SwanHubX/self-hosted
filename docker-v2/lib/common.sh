@@ -238,19 +238,6 @@ env_get() {
   ' "$2" 2>/dev/null
 }
 
-# 环境变量校验：检查配置项完整性与数据源模式一致性
-# S3 桶名：3-63 位，小写字母/数字/./-，首尾为字母或数字，不能含连续点
-is_valid_s3_bucket() {
-  local name="$1"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] && [[ "$name" != *".."* ]]
-}
-
-validate_s3_bucket() {
-  local name="$1" label="${2:-$(swanlab_msg "S3 桶名" "S3 bucket name")}"
-  is_valid_s3_bucket "$name" \
-    || die "$(swanlab_msg "${label}不合法: ${name}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）" "Invalid ${label}: ${name} (3-63 characters; lowercase letters, digits, dots, and hyphens only; must start and end with a letter or digit; no consecutive dots)")"
-}
-
 is_valid_port() {
   local port="$1"
   [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
@@ -294,27 +281,14 @@ is_valid_host_port() {
   esac
 }
 
-# 校验连接串协议及主机部分。kind: postgres / redis / http
-is_valid_service_url() {
-  local url="$1" kind="$2" rest authority hostport
+is_valid_public_url() {
+  local url="$1" rest authority hostport
   [[ "$url" =~ [[:space:]] ]] && return 1
-  case "$kind" in
-    postgres) [[ "$url" == postgres://* || "$url" == postgresql://* ]] || return 1 ;;
-    redis) [[ "$url" == redis://* || "$url" == rediss://* ]] || return 1 ;;
-    http) [[ "$url" == http://* || "$url" == https://* ]] || return 1 ;;
-    *) return 1 ;;
-  esac
+  [[ "$url" == http://* || "$url" == https://* ]] || return 1
   rest=${url#*://}
   authority=${rest%%[/?#]*}
   hostport=${authority##*@}
   [ -n "$hostport" ] && is_valid_host_port "$hostport"
-}
-
-# profile 列表（逗号分隔）是否包含指定项
-profile_enabled() {
-  local list="$1" name="$2"
-  case ",${list}," in *",${name},"*) return 0 ;; esac
-  return 1
 }
 
 validate_env() {
@@ -326,10 +300,7 @@ validate_env() {
     die ".env 不存在: ${envfile}"
   fi
 
-  local profiles
-  profiles=$(env_get COMPOSE_PROFILES "$envfile")
-
-  local errors=0 v port_key port_value bool_key bool_value
+  local errors=0 v key
 
   # 检查版本号
   [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "$(swanlab_msg "SWANLAB_VERSION 不能为空，请参考 .env.example 填写" "SWANLAB_VERSION cannot be empty. See .env.example for details.")"; errors=$((errors + 1)); }
@@ -341,7 +312,7 @@ validate_env() {
   fi
 
   v=$(env_get PUBLIC_HOST "$envfile")
-  if [ -n "$v" ] && ! is_valid_service_url "$v" http; then
+  if [ -n "$v" ] && ! is_valid_public_url "$v"; then
     log_err "$(swanlab_msg "PUBLIC_HOST 必须是以 http:// 或 https:// 开头的有效地址" "PUBLIC_HOST must be a valid URL starting with http:// or https://")"
     errors=$((errors + 1))
   fi
@@ -367,173 +338,14 @@ validate_env() {
     fi
   fi
 
-  v=$(env_get DATABASE_URL "$envfile")
-  if [ -n "$v" ] && ! is_valid_service_url "$v" postgres; then
-    log_err "$(swanlab_msg "DATABASE_URL 格式无效，需使用 postgresql:// 或 postgres:// 连接串，并包含有效主机名" "Invalid DATABASE_URL: use a postgresql:// or postgres:// connection string with a valid hostname")"
-    errors=$((errors + 1))
-  fi
-  if profile_enabled "$profiles" postgres; then
-    [ -n "$v" ] && log_warn "$(swanlab_msg "PostgreSQL 为本机部署，但同时填写了 DATABASE_URL（将连接外部实例，本机容器不会被使用）" "PostgreSQL is configured for local deployment, but DATABASE_URL is also set. The external instance will be used and the local container will not be used.")"
-    [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "$(swanlab_msg "本机 PostgreSQL 需要设置 POSTGRES_PASSWORD" "POSTGRES_PASSWORD is required for local PostgreSQL")"; errors=$((errors + 1)); }
-  else
-    [ -z "$v" ] && { log_err "$(swanlab_msg "外接 PostgreSQL 时 DATABASE_URL 不能为空（或将 postgres 加回 COMPOSE_PROFILES）" "DATABASE_URL is required for external PostgreSQL (or add postgres back to COMPOSE_PROFILES)")"; errors=$((errors + 1)); }
-  fi
-  v=$(env_get DATABASE_URL_REPLICA "$envfile")
-  if [ -n "$v" ] && ! is_valid_service_url "$v" postgres; then
-    log_err "$(swanlab_msg "DATABASE_URL_REPLICA 格式无效，需使用 postgresql:// 或 postgres:// 连接串，并包含有效主机名" "Invalid DATABASE_URL_REPLICA: use a postgresql:// or postgres:// connection string with a valid hostname")"
-    errors=$((errors + 1))
-  fi
-
-  v=$(env_get REDIS_URL "$envfile")
-  if [ -n "$v" ] && ! is_valid_service_url "$v" redis; then
-    log_err "$(swanlab_msg "REDIS_URL 格式无效，需使用 redis:// 或 rediss:// 连接串，并包含有效主机名" "Invalid REDIS_URL: use a redis:// or rediss:// connection string with a valid hostname")"
-    errors=$((errors + 1))
-  fi
-  if profile_enabled "$profiles" redis; then
-    [ -n "$v" ] && log_warn "$(swanlab_msg "Redis 为本机部署，但同时填写了 REDIS_URL（将连接外部实例，本机容器不会被使用）" "Redis is configured for local deployment, but REDIS_URL is also set. The external instance will be used and the local container will not be used.")"
-  else
-    [ -z "$v" ] && { log_err "$(swanlab_msg "外接 Redis 时 REDIS_URL 不能为空（或将 redis 加回 COMPOSE_PROFILES）" "REDIS_URL is required for external Redis (or add redis back to COMPOSE_PROFILES)")"; errors=$((errors + 1)); }
-  fi
-
-  v=$(env_get CLICKHOUSE_HOST "$envfile")
-  if [ -n "$v" ] && ! is_valid_host "$v"; then
-    log_err "$(swanlab_msg "CLICKHOUSE_HOST 只能填写主机名或 IP，不要包含协议、端口、路径或空白字符" "CLICKHOUSE_HOST must contain only a hostname or IP address, without a scheme, port, path, or whitespace")"
-    errors=$((errors + 1))
-  fi
-  if profile_enabled "$profiles" clickhouse; then
-    [ -n "$v" ] && log_warn "$(swanlab_msg "ClickHouse 为本机部署，但同时填写了 CLICKHOUSE_HOST（将连接外部实例，本机容器不会被使用）" "ClickHouse is configured for local deployment, but CLICKHOUSE_HOST is also set. The external instance will be used and the local container will not be used.")"
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "$(swanlab_msg "本机 ClickHouse 需要设置 CLICKHOUSE_PASSWORD" "CLICKHOUSE_PASSWORD is required for local ClickHouse")"; errors=$((errors + 1)); }
-    if [ -n "$(env_get CLICKHOUSE_USER "$envfile")" ] && [ "$(env_get CLICKHOUSE_USER "$envfile")" != "swanlab" ]; then
-      log_err "$(swanlab_msg "ClickHouse 为本机部署时 CLICKHOUSE_USER 只能使用默认用户 swanlab；外接请设置 CLICKHOUSE_HOST" "For local ClickHouse, CLICKHOUSE_USER must be the default user swanlab. For external ClickHouse, set CLICKHOUSE_HOST.")"
-      errors=$((errors + 1))
-    fi
-  else
-    if [ -z "$v" ]; then
-      log_err "$(swanlab_msg "外接 ClickHouse 时 CLICKHOUSE_HOST 不能为空（或将 clickhouse 加回 COMPOSE_PROFILES）" "CLICKHOUSE_HOST is required for external ClickHouse (or add clickhouse back to COMPOSE_PROFILES)")"
-      errors=$((errors + 1))
-    fi
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "$(swanlab_msg "外接 ClickHouse 时 CLICKHOUSE_PASSWORD 不能为空" "CLICKHOUSE_PASSWORD is required for external ClickHouse")"; errors=$((errors + 1)); }
-    [ -z "$(env_get CLICKHOUSE_USER "$envfile")" ] && { log_err "$(swanlab_msg "外接 ClickHouse 时 CLICKHOUSE_USER 不能为空" "CLICKHOUSE_USER is required for external ClickHouse")"; errors=$((errors + 1)); }
-  fi
-  v=$(env_get CLICKHOUSE_DATABASE "$envfile")
-  if [ -n "$v" ] && [[ "$v" =~ [[:space:]] ]]; then
-    log_err "$(swanlab_msg "CLICKHOUSE_DATABASE 不能包含空白字符" "CLICKHOUSE_DATABASE cannot contain whitespace")"
-    errors=$((errors + 1))
-  elif [ -z "$v" ] && ! profile_enabled "$profiles" clickhouse; then
-    log_err "$(swanlab_msg "外接 ClickHouse 时 CLICKHOUSE_DATABASE 不能为空" "CLICKHOUSE_DATABASE is required for external ClickHouse")"
-    errors=$((errors + 1))
-  fi
-  for port_key in CLICKHOUSE_HTTP_PORT CLICKHOUSE_TCP_PORT; do
-    port_value=$(env_get "$port_key" "$envfile")
-    if [ -n "$port_value" ]; then
-      if ! is_valid_port "$port_value"; then
-        log_err "$(swanlab_msg "${port_key} 必须为 1 到 65535 的端口号（当前: '${port_value}'）" "${port_key} must be a port number from 1 to 65535 (current: '${port_value}')")"
-        errors=$((errors + 1))
-      fi
-    elif ! profile_enabled "$profiles" clickhouse; then
-      log_err "$(swanlab_msg "外接 ClickHouse 时 ${port_key} 不能为空" "${port_key} is required for external ClickHouse")"
+  for key in "${DATA_PASSWORD_KEYS[@]}"; do
+    if [ -z "$(env_get "$key" "$envfile")" ]; then
+      log_err "$(swanlab_msg "$key 不能为空" "$key cannot be empty")"
       errors=$((errors + 1))
     fi
   done
-
-  local sst missing b
-  sst=$(env_get SS_STORAGE_TYPE "$envfile")
-
-  # 以下字段在两种模式下都会写入容器，只要填写就校验格式；外接模式另外校验必填
-  for port_key in S3_PUBLIC_ENDPOINT S3_PRIVATE_ENDPOINT; do
-    port_value=$(env_get "$port_key" "$envfile")
-    if [ -n "$port_value" ] && ! is_valid_host "$port_value"; then
-      log_err "$(swanlab_msg "${port_key} 只能填写主机名或 IP，不要包含协议、端口、路径或空白字符" "${port_key} must contain only a hostname or IP address, without a scheme, port, path, or whitespace")"
-      errors=$((errors + 1))
-    fi
-  done
-  for port_key in S3_PUBLIC_REGION S3_PRIVATE_REGION; do
-    port_value=$(env_get "$port_key" "$envfile")
-    if [ -n "$port_value" ] && [[ "$port_value" =~ [[:space:]] ]]; then
-      log_err "$(swanlab_msg "${port_key} 不能包含空白字符" "${port_key} cannot contain whitespace")"
-      errors=$((errors + 1))
-    fi
-  done
-  v=$(env_get S3_PUBLIC_DOMAIN "$envfile")
-  if [ -n "$v" ] && ! is_valid_service_url "$v" http; then
-    log_err "$(swanlab_msg "S3_PUBLIC_DOMAIN 必须是以 http:// 或 https:// 开头的有效访问地址" "S3_PUBLIC_DOMAIN must be a valid URL starting with http:// or https://")"
-    errors=$((errors + 1))
-  fi
-  for port_key in S3_PUBLIC_PORT S3_PRIVATE_PORT; do
-    port_value=$(env_get "$port_key" "$envfile")
-    if [ -n "$port_value" ]; then
-      if ! is_valid_port "$port_value"; then
-        log_err "$(swanlab_msg "${port_key} 必须为 1 到 65535 的端口号（当前: '${port_value}'）" "${port_key} must be a port number from 1 to 65535 (current: '${port_value}')")"
-        errors=$((errors + 1))
-      fi
-    elif [ "$sst" = "remote" ]; then
-      log_err "$(swanlab_msg "外接对象存储时 ${port_key} 不能为空" "${port_key} is required for external object storage")"
-      errors=$((errors + 1))
-    fi
-  done
-  for bool_key in S3_PUBLIC_USE_SSL S3_PRIVATE_USE_SSL S3_PUBLIC_PATH_STYLE S3_PRIVATE_PATH_STYLE; do
-    bool_value=$(env_get "$bool_key" "$envfile")
-    if [ -n "$bool_value" ]; then
-      case "$bool_value" in
-        true|false) ;;
-        *) log_err "$(swanlab_msg "${bool_key} 只能设置为 true 或 false（当前: '${bool_value}'）" "${bool_key} must be set to true or false (current: '${bool_value}')")"; errors=$((errors + 1)) ;;
-      esac
-    elif [ "$sst" = "remote" ]; then
-      log_err "$(swanlab_msg "外接对象存储时 ${bool_key} 不能为空" "${bool_key} is required for external object storage")"
-      errors=$((errors + 1))
-    fi
-  done
-  for port_key in S3_PUBLIC_BUCKET S3_PRIVATE_BUCKET; do
-    port_value=$(env_get "$port_key" "$envfile")
-    if [ -n "$port_value" ] || [ "$sst" = "remote" ]; then
-      is_valid_s3_bucket "$port_value" \
-        || { log_err "$(swanlab_msg "${port_key} 不合法: ${port_value:-<空>}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）" "Invalid ${port_key}: ${port_value:-<empty>} (3-63 characters; lowercase letters, digits, dots, and hyphens only; must start and end with a letter or digit; no consecutive dots)")"; errors=$((errors + 1)); }
-    fi
-  done
-
-  case "$sst" in
-    local)
-      profile_enabled "$profiles" minio || { log_err "$(swanlab_msg "SS_STORAGE_TYPE=local 需要 COMPOSE_PROFILES 包含 minio" "SS_STORAGE_TYPE=local requires minio in COMPOSE_PROFILES")"; errors=$((errors + 1)); }
-      [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "$(swanlab_msg "本机 MinIO 需要设置 MINIO_ROOT_PASSWORD" "MINIO_ROOT_PASSWORD is required for local MinIO")"; errors=$((errors + 1)); }
-      if [ -n "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] || [ -n "$(env_get S3_PRIVATE_ENDPOINT "$envfile")" ] \
-        || [ -n "$(env_get S3_PUBLIC_REGION "$envfile")" ] || [ -n "$(env_get S3_PRIVATE_REGION "$envfile")" ] \
-        || [ -n "$(env_get S3_PUBLIC_DOMAIN "$envfile")" ] \
-        || [ -n "$(env_get S3_ACCESS_KEY "$envfile")" ] || [ -n "$(env_get S3_SECRET_KEY "$envfile")" ]; then
-        log_err "$(swanlab_msg "SS_STORAGE_TYPE=local 时不应填写外接 S3 的连接信息；外接请设置 SS_STORAGE_TYPE=remote" "Do not set external S3 connection details when SS_STORAGE_TYPE=local. For external storage, set SS_STORAGE_TYPE=remote.")"
-        errors=$((errors + 1))
-      fi
-      ;;
-    remote)
-      profile_enabled "$profiles" minio && { log_err "$(swanlab_msg "SS_STORAGE_TYPE=remote 时请从 COMPOSE_PROFILES 移除 minio" "Remove minio from COMPOSE_PROFILES when SS_STORAGE_TYPE=remote")"; errors=$((errors + 1)); }
-      missing=""
-      [ -z "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] && missing="${missing} S3_PUBLIC_ENDPOINT"
-      [ -z "$(env_get S3_PRIVATE_ENDPOINT "$envfile")" ] && missing="${missing} S3_PRIVATE_ENDPOINT"
-      [ -z "$(env_get S3_PUBLIC_REGION "$envfile")" ] && missing="${missing} S3_PUBLIC_REGION"
-      [ -z "$(env_get S3_PRIVATE_REGION "$envfile")" ] && missing="${missing} S3_PRIVATE_REGION"
-      [ -z "$(env_get S3_PUBLIC_DOMAIN "$envfile")" ] && missing="${missing} S3_PUBLIC_DOMAIN"
-      [ -z "$(env_get S3_ACCESS_KEY "$envfile")" ] && missing="${missing} S3_ACCESS_KEY"
-      [ -z "$(env_get S3_SECRET_KEY "$envfile")" ] && missing="${missing} S3_SECRET_KEY"
-      [ -n "$missing" ] && { log_err "$(swanlab_msg "外接对象存储缺少必要配置:${missing}（存储桶需提前创建）" "External object storage is missing required settings:${missing} (buckets must be created in advance)")"; errors=$((errors + 1)); }
-      # 提示可能的默认配置残留
-      if [ "$(env_get S3_PUBLIC_PORT "$envfile")" = "9000" ] && [ "$(env_get S3_PUBLIC_USE_SSL "$envfile")" = "false" ]; then
-        log_warn "$(swanlab_msg "外接 S3 端口为 9000 且未启用 SSL，请确认与外部存储配置一致" "External S3 is using port 9000 without SSL. Make sure this matches your storage configuration.")"
-      fi
-      if [ "$(env_get S3_PUBLIC_PATH_STYLE "$envfile")" = "true" ] && [ "$(env_get S3_PRIVATE_PATH_STYLE "$envfile")" = "true" ]; then
-        log_warn "$(swanlab_msg "外接 S3 已启用 path-style 模式，请确认与外部存储配置一致" "Path-style addressing is enabled for external S3. Make sure this matches your storage configuration.")"
-      fi
-      ;;
-    *)
-      log_err "$(swanlab_msg "SS_STORAGE_TYPE 必须为 local 或 remote（当前: '${sst}'）" "SS_STORAGE_TYPE must be local or remote (current: '${sst}')")"
-      errors=$((errors + 1))
-      ;;
-  esac
-
   [ "$errors" -eq 0 ] || return 1
-  if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
-    log_ok "Configuration validated (local services: ${profiles:-none}, object storage: ${sst})"
-  else
-    log_ok "配置校验通过（本机服务: ${profiles:-无}，对象存储: ${sst}）"
-  fi
+  log_ok "$(swanlab_msg "配置校验通过" "Configuration validated")"
 }
 
 # 更新或追加环境变量：就地替换（保留原位置），同键重复行只保留一条
@@ -589,15 +401,6 @@ env_fill_missing() {
   fi
   cat "$tmp" > "$file" || { rm -f "$tmp"; die "$(swanlab_msg "写入 ${file} 失败" "Failed to write ${file}")"; }
   rm -f "$tmp"
-}
-
-# profile 列表维护（COMPOSE_PROFILES 逗号串）
-profile_add() {  # <profiles> <name>
-  case ",$1," in *",$2,"*) echo "$1" ;; *) echo "${1:+$1,}$2" ;; esac
-}
-
-profile_remove() {  # <profiles> <name>
-  echo "$1" | tr ',' '\n' | grep -vx -- "$2" | paste -sd, -
 }
 
 # 检查磁盘剩余空间
@@ -904,26 +707,15 @@ wait_vector_buffers_drained() {
 
 # 在本机 ClickHouse 执行 SQL
 clickhouse_exec() {
-  local run_dir="$1" sql="$2" user pass
-  user=$(env_get CLICKHOUSE_USER "$run_dir/.env")
-  user="${user:-swanlab}"
+  local run_dir="$1" sql="$2" pass
   pass=$(env_get CLICKHOUSE_PASSWORD "$run_dir/.env")
   (cd "$run_dir" && docker compose exec -T clickhouse \
-    clickhouse-client --user "$user" --password "$pass" --query "$sql" < /dev/null)
+    clickhouse-client --user swanlab --password "$pass" --query "$sql" < /dev/null)
 }
 
 # 为本机 ClickHouse 已有系统日志表设置 7 天保留期
 apply_system_log_ttl() {
-  local run_dir="$1" profiles tables table ttl_col total=0 failed=0
-  profiles=$(env_get COMPOSE_PROFILES "$run_dir/.env")
-  case ",${profiles}," in
-    *,clickhouse,*) ;;
-    *)
-      log_warn "$(swanlab_msg "ClickHouse 为外接实例，跳过系统日志保留期设置（如有需要请手动配置）" "ClickHouse is external; skipping system log retention setup (configure it manually if needed)")"
-      return 0
-      ;;
-  esac
-
+  local run_dir="$1" tables table ttl_col total=0 failed=0
   tables=$(clickhouse_exec "$run_dir" \
     "SELECT name FROM system.tables WHERE database='system' AND endsWith(name, '_log') FORMAT TSV" 2>/dev/null) || {
     log_warn "$(swanlab_msg "无法读取 ClickHouse 系统表，跳过系统日志保留期设置" "Unable to read ClickHouse system tables; skipping system log retention setup")"
@@ -1012,19 +804,6 @@ pull_images() {
   verify_local_images "$run_dir"
 }
 
-# 获取需要健康检查的服务列表
-compose_services_for_profiles() {
-  local envfile="$1"
-  local profiles
-  profiles=$(env_get COMPOSE_PROFILES "$envfile")
-  local svcs="gateway swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next"
-  case ",$profiles," in *,postgres,*) svcs="$svcs postgres" ;; esac
-  case ",$profiles," in *,redis,*) svcs="$svcs redis" ;; esac
-  case ",$profiles," in *,clickhouse,*) svcs="$svcs clickhouse" ;; esac
-  case ",$profiles," in *,minio,*) svcs="$svcs minio" ;; esac
-  echo "$svcs"
-}
-
 # 启动服务，失败时重试
 # 依赖就绪存在启动竞态（典型：Traefik 通过 docker provider 异步发布 /vector 路由，默认 ~2s 节流），
 # 首次 up 可能因依赖容器短暂 unhealthy 而中断，重试即可收敛。
@@ -1052,20 +831,14 @@ wait_services_healthy() {
   local run_dir="$1" timeout="${2:-300}"
   local svcs vector_svcs failed svc ids id name status run_state info i
   vector_svcs=$(vector_services "$run_dir") || return 1
-  svcs="$vector_svcs $(compose_services_for_profiles "$run_dir/.env")"
+  svcs="$vector_svcs gateway swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next postgres redis clickhouse minio"
   failed=""
 
   for svc in $svcs; do
     ids=$( (cd "$run_dir" && docker compose ps -aq "$svc") )
     if [ -z "$ids" ]; then
-      case "$svc" in
-        vector-[0-9]*)
-          log_err "$(swanlab_msg "未找到 Vector 服务容器: ${svc}" "Vector service container not found: ${svc}")"
-          failed="$failed $svc"
-          continue
-          ;;
-      esac
-      log_warn "$(swanlab_msg "服务 ${svc} 未启用或未启动，跳过健康检查" "Service ${svc} is not enabled or not started; skipping health check")"
+      log_err "$(swanlab_msg "未找到服务容器: $svc" "Service container not found: $svc")"
+      failed="$failed $svc"
       continue
     fi
     for id in $ids; do

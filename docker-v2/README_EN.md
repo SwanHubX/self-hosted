@@ -7,7 +7,6 @@ This guide covers installing, checking, configuring, and upgrading SwanLab on a 
 - Docker is installed and running
 - Docker Compose v5 or newer is available
 - The server has enough disk space
-- Connection details are ready for any external PostgreSQL, Redis, ClickHouse, or object storage service
 
 ## Install for the first time
 
@@ -18,7 +17,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-The installer asks for settings such as the run directory, port, version, data directory, and external services. After installation, open the address configured during setup.
+The installer asks for the run directory, port, version, data directory and Vector buffer size. PostgreSQL, Redis, ClickHouse and MinIO run on this host.
 
 ### Installer arguments
 
@@ -74,10 +73,10 @@ Without a path, the script checks existing run directories in the standard locat
 | Argument | Usage |
 | --- | --- |
 | `RUN_DIRECTORY` | Optional positional argument for the deployment to change. If omitted, the script tries to find it automatically. Specify a path when multiple deployments are found. |
-| `--status` | Shows the current local or external mode for data services and the number of Vector instances. Does not change the deployment. |
+| `--status` | Shows the Vector instance count without making changes. |
 | `--vector N` | Sets the number of Vector instances to `N`, an integer. Do not use `docker compose --scale` for this. |
 
-Run the script without an option to enter the interactive configuration flow. Follow the prompts to choose how PostgreSQL, Redis, ClickHouse, and object storage are provided.
+Run without options to adjust the Vector instance count interactively.
 
 ```bash
 # Show the current configuration
@@ -90,7 +89,7 @@ Run the script without an option to enter the interactive configuration flow. Fo
 ./configure.sh ./swanlab
 ```
 
-Switching to external services updates connection settings only. It does not migrate existing data. The script backs up `.env` before changes and recreates affected services after confirmation.
+The script backs up `.env` before changing the instance count.
 
 ## Upgrade and rollback
 
@@ -142,7 +141,7 @@ On a legacy deployment, targets below 3.7.0 keep Fluent Bit. Targets starting at
 
 **Returning to legacy Docker restores PostgreSQL, ClickHouse, Redis and MinIO to the migration point.** Later writes are kept separately in `backups/pre-rollback-<timestamp>/data` and are no longer visible to the restored services. Use the original migration backup in the same run directory. Configuration-only backups cannot be used for this operation.
 
-Snapshots require local services, the default `./data` directory, no Compose override and permission to copy files with ownership intact. Allow downtime for the copy and space for one extra full copy at migration and another at rollback. Without `--snapshot`, migration backs up configuration only. Same-architecture rollback never reverses database migrations.
+Snapshots require the default `./data` directory, no Compose override and permission to copy files with ownership intact. Allow downtime for the copy and space for one extra full copy at migration and another at rollback. Without `--snapshot`, migration backs up configuration only. Same-architecture rollback never reverses database migrations.
 
 ## Important files in the run directory
 

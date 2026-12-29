@@ -10,9 +10,7 @@ cp -R "$SCRIPT_DIR/." "$ISOLATED_SCRIPT_DIR"
 trap 'rm -rf "$RUN_DIR" "$ISOLATED_ROOT"' EXIT
 
 cat > "$RUN_DIR/.env" <<'ENV'
-COMPOSE_PROFILES=postgres,redis,clickhouse
 VECTOR_REPLICAS=2
-SS_STORAGE_TYPE=local
 ENV
 cat > "$RUN_DIR/docker-compose.yaml" <<'COMPOSE'
 # SwanLab Self-Hosted（docker-v2）
