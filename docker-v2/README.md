@@ -108,7 +108,8 @@ cd self-hosted/docker-v2
 | `--check` | 只执行升级前检查，不修改部署。可用于非交互环境。 |
 | `--version X.Y.Z` | 指定目标版本，格式为三段数字，例如 `3.7.0`。省略时使用当前模板 `.env.example` 中的版本。 |
 | `--offline`、`-o` | 离线升级，跳过镜像拉取并检查本机是否已有所需镜像。 |
-| `--rollback 备份目录` | 使用指定的升级备份恢复配置和镜像版本。目录通常位于运行目录的 `backups/pre-upgrade-<时间戳>/`。不会回退数据库或恢复数据快照。 |
+| `--snapshot` | 仅用于迁移。停服后复制本机 `data/`，以便日后自动回滚到旧版 Docker。 |
+| `--rollback 备份目录` | 按备份恢复配置和镜像版本。从 docker-v2 回到旧版 Docker 时还会恢复数据快照。不能与 `--version` 同用。 |
 
 常见用法：
 
@@ -129,11 +130,24 @@ cd self-hosted/docker-v2
 
 升级开始前会备份配置。自定义 Compose 配置（例如镜像覆盖）应放在运行目录的 `docker-compose.override.yaml` 中，升级会保留该文件。
 
-### 3.7.0 之前版本的迁移提示
+### 旧版 Docker 升级与回滚
 
-升级脚本会识别旧版 Docker 部署，并在原运行目录中迁移到 docker-v2。迁移会停止服务，请安排维护窗口并人工确认。迁移不会移动运行目录，也不会把部署复制到新目录。
+旧版部署升级到 3.7.0 之前的版本时保留 Fluent Bit。目标为 3.7.0 或更高版本时，脚本会在原目录迁移到 docker-v2。已使用 docker-v2 的部署不能通过 `--version` 直接运行旧版镜像。
 
-迁移和回滚处理的是配置文件，不包含 PostgreSQL、ClickHouse、Redis 或对象存储的数据快照。回滚配置不会撤销数据库迁移，也不会恢复数据。需要可靠回退时，请提前单独备份数据。
+```bash
+# 保留旧架构
+./upgrade.sh ./swanlab --version 3.6.4
+
+# 迁移到 docker-v2，并保留回到旧版所需的数据快照
+./upgrade.sh ./swanlab --version 3.7.0 --snapshot
+
+# 如需回到旧版，使用迁移时输出的备份目录
+./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-migrate-<时间戳>
+```
+
+**跨架构回滚会将 PostgreSQL、ClickHouse、Redis 和 MinIO 恢复到迁移时的状态。** 迁移后的写入会保留在 `backups/pre-rollback-<时间戳>/data` 中，恢复后的服务看不到这些写入。只能使用同一运行目录下的原始迁移快照。
+
+快照要求数据服务全部在本机、使用默认 `./data` 目录、没有 Compose 覆盖文件，且执行用户有权限复制文件并保留属主。请为停服复制安排维护窗口，迁移和回滚时各需额外预留一份完整数据的空间。未加 `--snapshot` 时只备份配置，无法自动跨架构回滚。同架构回滚只恢复配置和镜像版本，不撤销数据库迁移。
 
 ## 运行目录中的重要文件
 

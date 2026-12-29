@@ -32,16 +32,20 @@ entrypoint=${1:-migrate}
 legacy_compose="${REPO_ROOT}/docker/docker-compose.yaml"
 case "$entrypoint" in
   migrate) ;;
-  upgrade)
+  upgrade|roundtrip)
     legacy_compose="${TMP_DIR}/v3.5.0.yaml"
     git -C "$REPO_ROOT" show refs/tags/v3.5.0:docker/docker-compose.yaml > "$legacy_compose"
     ;;
-  *) fail "用法: $0 [migrate|upgrade]" ;;
+  *) fail "用法: $0 [migrate|upgrade|roundtrip]" ;;
 esac
 cp "$legacy_compose" "${RUN_DIR}/docker-compose.yaml"
 EXPECTED_VERSION=$(sed -n 's/^SWANLAB_VERSION=//p' "${APP}/.env.example")
 [ -n "$EXPECTED_VERSION" ] || fail "无法读取目标版本"
-[ "$entrypoint" != upgrade ] || EXPECTED_VERSION=3.8.1
+upgrade_args=(--offline)
+if [ "$entrypoint" = roundtrip ]; then
+  EXPECTED_VERSION=3.8.1
+  upgrade_args+=(--snapshot --version "$EXPECTED_VERSION")
+fi
 export EXPECTED_VERSION
 
 mkdir -p "${TMP_DIR}/bin"
@@ -142,7 +146,7 @@ if block not in content:
     raise SystemExit("upgrade.sh TTY guard not found")
 script.write_text(content.replace(block, "", 1))
 PY
-  printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" --version "$EXPECTED_VERSION" --offline \
+  printf 'y\n' | PATH="${TMP_DIR}/bin:${PATH}" bash "${ENTRYPOINT_SCRIPT}" "${RUN_DIR}" "${upgrade_args[@]}" \
     || { cat "${DOCKER_CALLS}"; fail "${entrypoint}.sh 未完成旧版存量数据迁移"; }
 fi
 
@@ -173,7 +177,7 @@ metadata_backup=$(find "${RUN_DIR}/backups" -path '*/pre-migrate-*/metadata.txt'
 [ -n "${metadata_backup}" ] || fail "缺少迁移元数据备份"
 [ "$(env_value SWANLAB_VERSION "${RUN_DIR}/.env")" = "$EXPECTED_VERSION" ] \
   || fail "迁移后未升级到 v${EXPECTED_VERSION}"
-if [ "$entrypoint" = upgrade ]; then
+if [ "$entrypoint" != migrate ]; then
   grep -Fxq 'from=docker(fluent-bit) v3.5.0' "$metadata_backup" || fail "迁移源应为 v3.5.0"
   grep -Fxq "to=docker-v2 v${EXPECTED_VERSION}" "$metadata_backup" || fail "迁移目标版本错误"
 fi
@@ -195,4 +199,28 @@ for expected in \
   grep -F "${expected}" "${DOCKER_CALLS}" >/dev/null || fail "迁移流程缺少关键步骤: ${expected}"
 done
 
+if [ "$entrypoint" = roundtrip ]; then
+  backup=$(dirname "$metadata_backup")
+  export PATH="${TMP_DIR}/bin:${PATH}"
+  printf 'after migration\n' > "$DATA_DIR/redis/dump.rdb"
+  cat >> "$APP/lib/common.sh" <<'MOCK'
+wait_vector_buffers_drained() { echo drained >> "$DOCKER_CALLS"; }
+MOCK
+  : > "$DOCKER_CALLS"
+  mv "$backup/data" "$backup/offline"
+  if printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
+    fail "缺少数据快照时不应跨架构恢复"
+  fi
+  mv "$backup/offline" "$backup/data"
+  if printf 'n\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup"; then
+    fail "取消回滚应中止"
+  fi
+  if grep -E 'compose (stop|down)' "$DOCKER_CALLS"; then fail "确认前不应停止服务"; fi
+  printf 'y\n' | bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" --rollback "$backup" -o
+  cmp "$legacy_compose" "$RUN_DIR/docker-compose.yaml"
+  grep -Fx 'legacy-redis-marker' "$DATA_DIR/redis/dump.rdb"
+  grep -Fx 'after migration' "$RUN_DIR"/backups/pre-rollback-*/data/redis/dump.rdb
+  grep -Fx 'drained' "$DOCKER_CALLS"
+  [ ! -e "$RUN_DIR/docker-compose.vector.yaml" ] || fail "残留 Vector 编排"
+fi
 echo "docker-v2 legacy migration end-to-end test passed"

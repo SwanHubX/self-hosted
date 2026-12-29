@@ -30,3 +30,4 @@ jobs:
         run: |
           git fetch --depth=1 origin tag v3.5.0
           tests/docker-v2-migrate-e2e.sh upgrade
+          tests/docker-v2-migrate-e2e.sh roundtrip

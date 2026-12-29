@@ -127,9 +127,6 @@ if ! grep -q "node migrate.js" "$COMPOSE_FILE"; then
    update_server_command
 fi
 
-# delete backup
-rm -f "${COMPOSE_FILE}.bak"
-
 # add new variable for containers config, it only can be added once and can not be update existing
 # add swanlab-house environment variable
 if ! grep -q "SH_DISTRIBUTED_ENABLE" "$COMPOSE_FILE"; then
@@ -139,7 +136,7 @@ if ! grep -q "SH_REDIS_URL" "$COMPOSE_FILE"; then
   add_new_var "swanlab-house" "environment" "- SH_REDIS_URL=redis://default@redis:6379"
 fi
 # add swanlab-server environment variable
-if ! grep -q "^-* *- VERSION=" "$COMPOSE_FILE"; then
+if ! grep -q "^ *- VERSION=" "$COMPOSE_FILE"; then
   add_new_var "swanlab-server" "environment" "- VERSION=${TARGET_VERSION}"
 fi
 
@@ -182,12 +179,12 @@ pull_images "$WORK_DIR" "$OFFLINE" || die "目标镜像不可用"
 
 BACKUP_DIR="$TARGET_DIR/backups/pre-upgrade-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$TARGET_DIR/backups"
-mkdir "$BACKUP_DIR"
+mkdir -m 700 "$BACKUP_DIR"
 cp "$TARGET_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$BACKUP_DIR/"
 for file in fluent-bit.conf docker-compose.override.yaml; do
   if [ -f "$TARGET_DIR/$file" ]; then cp "$TARGET_DIR/$file" "$BACKUP_DIR/"; fi
 done
 log_info "升级前配置已备份到 $BACKUP_DIR"
 cp "$COMPOSE_FILE" "$WORK_DIR/fluent-bit.conf" "$TARGET_DIR/"
-(cd "$TARGET_DIR" && docker compose up -d --wait --pull never) || die "启动失败，请使用 --rollback $BACKUP_DIR"
+start_legacy_services "$TARGET_DIR" || die "启动失败，请使用 --rollback $BACKUP_DIR"
 log_ok "旧版 Docker 已升级至 v${TARGET_VERSION}"

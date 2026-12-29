@@ -124,3 +124,36 @@ validate_target_version() {
 legacy_target_version() {
   [[ "$1" =~ ^([0-2]\.[0-9]+|3\.[0-6])\. ]]
 }
+
+# 快照恢复通过切换本地 data 目录完成，不能替换外部路径或符号链接。
+check_snapshot_layout() {
+  local dir="$1" path part
+  path=$(env_get DATA_PATH "$dir/.env")
+  case "${path:-./data}" in
+    data|./data) ;;
+    *) die "快照仅支持默认 DATA_PATH=./data" ;;
+  esac
+  [ ! -L "$dir/backups" ] && [ ! -f "$dir/docker-compose.override.yaml" ] \
+    || die "快照不支持链接的备份目录或自定义 Compose 覆盖文件"
+  for part in data data/postgres data/postgres/data data/redis data/clickhouse data/minio; do
+    [ -d "$dir/$part" ] && [ ! -L "$dir/$part" ] || die "快照目录缺失或为链接: $dir/$part"
+  done
+  [ -f "$dir/data/postgres/data/PG_VERSION" ] || die "快照缺少 PostgreSQL 数据"
+}
+
+# create-buckets 正常退出后不再运行，只等待旧版常驻服务就绪。
+start_legacy_services() {
+  local dir="$1" container status deadline
+  (cd "$dir" && docker compose up -d --pull never) || return 1
+  deadline=$((SECONDS + 300))
+  for container in swanlab-{postgres,redis,clickhouse,minio,fluentbit,server,house,cloud,next,traefik}; do
+    while true; do
+      status=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container") || return 1
+      case "$status" in
+        "running healthy"|"running none") break ;;
+        "running starting"|"created "*|"restarting "*) [ "$SECONDS" -lt "$deadline" ] || return 1; sleep 2 ;;
+        *) log_err "$container 未就绪: $status"; return 1 ;;
+      esac
+    done
+  done
+}

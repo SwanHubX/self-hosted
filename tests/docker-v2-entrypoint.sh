@@ -260,6 +260,8 @@ docker() {
     "compose version --short") echo 5.0.0 ;;
     "compose config --images") echo repo.swanlab.cn/self-hosted/swanlab-server:v3.6.4 ;;
     "compose pull") exit 1 ;;
+    "compose up "*"--wait"*) return 1 ;; # create-buckets 成功后正常退出
+    "inspect "*) echo "running healthy" ;;
   esac
   return 0
 }
@@ -270,4 +272,6 @@ grep -F 'swanlab-server:v3.6.4' "$LEGACY/docker-compose.yaml" || fail "未更新
 grep -F 'VERSION=3.6.4' "$LEGACY/docker-compose.yaml" || fail "未更新 VERSION"
 grep -F 'swanlab-server:v3.5.0' "$LEGACY"/backups/pre-upgrade-*/docker-compose.yaml || fail "缺少旧版备份"
 
+printf 'y\n' | bash "$APP/upgrade.sh" "$LEGACY" --rollback "$LEGACY"/backups/pre-upgrade-* -o
+grep -F 'swanlab-server:v3.5.0' "$LEGACY/docker-compose.yaml" || fail "未恢复旧版编排"
 echo "docker-v2 deployment entrypoint tests passed"

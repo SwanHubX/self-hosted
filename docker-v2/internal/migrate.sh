@@ -24,6 +24,7 @@ LEGACY_DIR=""
 TO_DIR=""
 OFFLINE=0
 ASSUME_YES=0
+SNAPSHOT=0
 TARGET_VERSION=""
 
 usage() {
@@ -31,6 +32,7 @@ usage() {
 用法: ./migrate.sh [运行目录] [--offline|-o] [--yes|-y]
 
   [运行目录]              可选：未传入时自动查找，交互终端找不到时提示输入
+  --snapshot             停服后复制本地 data 以备跨架构回滚
   --version X.Y.Z        迁移目标版本（至少 3.7.0）
   -o, --offline          离线模式：跳过拉取，仅检查本地镜像
   -y, --yes              跳过交互确认
@@ -44,6 +46,7 @@ EOF
 # ---------------- 0. 参数解析 ----------------
 while [ $# -gt 0 ]; do
   case "$1" in
+    --snapshot) SNAPSHOT=1; shift ;;
     --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
     --to)
       die "不支持 --to。升级必须在原运行目录中执行，避免回滚时丢失数据" ;;
@@ -157,6 +160,12 @@ if [ -n "$TO_DIR" ]; then
   esac
 fi
 
+if [ "$SNAPSHOT" -eq 1 ]; then
+  check_snapshot_layout "$LEGACY_ABS"
+  USED_KB=$(du -sk "$LEGACY_ABS/data" | awk '{print $1}') || die "无法读取数据目录，请检查权限"
+  check_disk_space "$LEGACY_ABS" "$(( (USED_KB + 1048575) / 1048576 ))" strict
+fi
+
 # ---------------- 5. 磁盘空间检查 ----------------
 case "$DATA_PATH_V" in
   /*) DISK_CHECK_PATH="$DATA_PATH_V" ;;
@@ -209,7 +218,12 @@ trap - EXIT
 
 # ---------------- 8. 备份旧版配置 ----------------
 BACKUP_DIR="${LEGACY_ABS}/backups/pre-migrate-$(date +%Y%m%d%H%M%S)"
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$LEGACY_ABS/backups" && mkdir -m 700 "$BACKUP_DIR" || die "无法创建迁移备份"
+for file in fluent-bit.conf docker-compose.override.yaml; do
+  if [ -f "$LEGACY_ABS/$file" ]; then
+    cp "$LEGACY_ABS/$file" "$BACKUP_DIR/" || die "备份 $file 失败"
+  fi
+done
 cp "$LEGACY_COMPOSE" "$LEGACY_ENV" "$BACKUP_DIR/" \
   || die "备份配置失败（${BACKUP_DIR}），旧版部署未受影响"
 {
@@ -358,6 +372,14 @@ log_info "正在停止旧版容器（数据目录会保留）..."
 (cd "$LEGACY_DIR" && docker compose down) \
   || die "停止旧版容器失败，请在 ${LEGACY_ABS} 执行 docker compose ps 检查（数据未受影响）"
 
+if [ "$SNAPSHOT" -eq 1 ]; then
+  log_info "正在复制停机数据到 $BACKUP_DIR/data"
+  if ! cp -a "$LEGACY_ABS/data" "$BACKUP_DIR/data" || ! echo 'snapshot=complete' >> "$BACKUP_DIR/metadata.txt"; then
+    (cd "$LEGACY_ABS" && docker compose up -d) || log_err "旧版重启失败，请手动检查"
+    die "数据快照失败，迁移已中止"
+  fi
+fi
+
 # ---------------- 13. 准备目标目录 ----------------
 if [ -n "$TO_DIR" ]; then
   mkdir -p "$TO_DIR"
@@ -417,14 +439,10 @@ validate_env "$ENV_FILE" || die "生成的 .env 校验失败（旧版容器已�
 render_check "$DEST_DIR"
 
 rollback_hint() {
-  echo "   回滚方法（仅恢复旧版配置，不还原数据库与 Redis 持久化变更）:"
-  if [ -n "$TO_DIR" ]; then
-    echo "     1. (cd ${DEST_DIR} && docker compose down)"
-    echo "     2. (cd ${LEGACY_ABS} && docker compose up -d)"
+  if [ "$SNAPSHOT" -eq 1 ]; then
+    printf '恢复旧版及迁移前数据: %q %q --rollback %q\n' "$SCRIPT_DIR/upgrade.sh" "$LEGACY_ABS" "$BACKUP_DIR"
   else
-    echo "     1. (cd ${LEGACY_ABS} && docker compose down)"
-    echo "     2. cd ${LEGACY_ABS} && cp docker-compose.legacy.yaml.bak docker-compose.yaml && cp .env.legacy.bak .env"
-    echo "     3. (cd ${LEGACY_ABS} && docker compose up -d)"
+    echo "本次仅备份配置。回到旧版需要另行恢复迁移前的数据，请勿直接用旧版服务加载新版数据。"
   fi
 }
 
@@ -450,7 +468,7 @@ if [ -n "$TO_DIR" ]; then
 else
   echo "📁 运行目录: ${DEST_DIR}（数据目录 ${DATA_PATH_V}，原地保留）"
 fi
-echo "🧰 旧版配置备份: ${BACKUP_DIR}（仅配置文件，不含数据库数据备份）"
+echo "🧰 迁移备份: ${BACKUP_DIR}"
 echo
 echo "${bold}----- 后续操作 -----${reset}"
 echo "  1. 状态检查:     ${SCRIPT_DIR}/check.sh ${DEST_DIR}"

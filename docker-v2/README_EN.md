@@ -108,7 +108,8 @@ An upgrade may briefly interrupt service, so schedule a maintenance window. Upgr
 | `--check` | Runs pre-upgrade checks only and does not change the deployment. This can be used in a non-interactive environment. |
 | `--version X.Y.Z` | Selects the target version, using three numeric components such as `3.7.0`. If omitted, the version in the current `.env.example` template is used. |
 | `--offline`, `-o` | Upgrades offline by skipping image pulls and checking for the required images on the host. |
-| `--rollback BACKUP_DIRECTORY` | Restores configuration and image versions from an upgrade backup. The directory is usually under `backups/pre-upgrade-<timestamp>/` in the run directory. This does not roll back databases or restore data snapshots. |
+| `--snapshot` | During migration only, copy the local `data/` directory after stopping services. Required for automatic rollback to legacy Docker. |
+| `--rollback BACKUP_DIRECTORY` | Restore configuration and image versions from a backup. Returning from docker-v2 to legacy Docker also restores the data snapshot. Cannot be combined with `--version`. |
 
 Common commands:
 
@@ -129,11 +130,19 @@ Common commands:
 
 The upgrade creates a configuration backup first. Put custom Compose settings, such as image overrides, in `docker-compose.override.yaml` in the run directory. The upgrade preserves this file.
 
-### Notes for deployments from before 3.7.0
+### Legacy Docker upgrades and rollback
 
-The upgrade script detects legacy Docker deployments and migrates them to docker-v2 in the existing run directory. Migration stops the services, so schedule a maintenance window and confirm the operation manually. It does not move the run directory or copy the deployment to a new directory.
+On a legacy deployment, targets below 3.7.0 keep Fluent Bit. Targets starting at 3.7.0 migrate the deployment to docker-v2 in place. A docker-v2 installation cannot run older images via `--version`.
 
-Migration and rollback handle configuration files only. They do not include PostgreSQL, ClickHouse, Redis, or object-storage snapshots. Rolling back configuration does not undo database migrations or restore data. Make separate data backups if you need a reliable recovery path.
+```bash
+./upgrade.sh ./swanlab --version 3.6.4
+./upgrade.sh ./swanlab --version 3.7.0 --snapshot
+./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-migrate-<timestamp>
+```
+
+**Returning to legacy Docker restores PostgreSQL, ClickHouse, Redis and MinIO to the migration point.** Later writes are kept separately in `backups/pre-rollback-<timestamp>/data` and are no longer visible to the restored services. Use the original migration backup in the same run directory. Configuration-only backups cannot be used for this operation.
+
+Snapshots require local services, the default `./data` directory, no Compose override and permission to copy files with ownership intact. Allow downtime for the copy and space for one extra full copy at migration and another at rollback. Without `--snapshot`, migration backs up configuration only. Same-architecture rollback never reverses database migrations.
 
 ## Important files in the run directory
 

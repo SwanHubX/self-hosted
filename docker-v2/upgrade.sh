@@ -7,7 +7,8 @@
 #   --check             仅执行升级前检查（版本、磁盘、配置与容器状态），不做修改
 #   --version X.Y.Z     指定目标版本（默认取模板 .env.example 中的 SWANLAB_VERSION）
 #   --offline | -o      离线模式：跳过拉取，仅校验本地镜像
-#   --rollback <dir>    手动回滚到 backups/pre-upgrade-<时间戳>/ 中的配置与镜像版本（不改动数据库）
+#   --snapshot          迁移前停服复制本地 data，允许跨架构恢复
+#   --rollback <dir>    同架构恢复配置；跨架构同时恢复迁移前数据
 #
 # 注意：升级会短暂中断服务，请在维护窗口执行。
 # 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，升级会自动保留。
@@ -22,10 +23,12 @@ CHECK_ONLY=0
 ROLLBACK_DIR=""
 TARGET_VERSION=""
 OFFLINE=0
+SNAPSHOT=0
 
 POSITIONAL=()
 while [ $# -gt 0 ]; do
   case "$1" in
+    --snapshot) SNAPSHOT=1; shift ;;
     --check) CHECK_ONLY=1; shift ;;
     --rollback) [ -n "${2:-}" ] || die "--rollback 需要备份目录"; ROLLBACK_DIR="$2"; shift 2 ;;
     --version) [ -n "${2:-}" ] || die "--version 需要版本号"; TARGET_VERSION="$2"; shift 2 ;;
@@ -72,8 +75,14 @@ if [ -z "$ROLLBACK_DIR" ]; then
   UPGRADE_DATA_PATH=$(env_get DATA_PATH "${TARGET_DIR}/.env")
   [ -n "$UPGRADE_DATA_PATH" ] || UPGRADE_DATA_PATH="./data"
   UPGRADE_STATE=$(detect_deployment_state "$TARGET_DIR" "$UPGRADE_DATA_PATH")
+  if [ "$SNAPSHOT" -eq 1 ]; then
+    [ "$UPGRADE_STATE" = legacy ] && ! legacy_target_version "$TARGET_VERSION" || die "--snapshot 仅适用于旧版迁移到 docker-v2"
+    check_snapshot_layout "$TARGET_DIR"
+    log_warn "迁移停服期间将完整复制 data，请预留足够空间和时间"
+  fi
   if legacy_target_version "$TARGET_VERSION"; then
     [ "$UPGRADE_STATE" = legacy ] || die "docker-v2 不支持低于 3.7.0 的镜像，请使用 --rollback 指定迁移前备份"
+    [ -f "$SCRIPT_DIR/internal/legacy-upgrade.sh" ] || die "缺少旧版升级脚本，请使用完整仓库"
     source "${SCRIPT_DIR}/internal/legacy-upgrade.sh"
     exit 0
   fi
@@ -90,8 +99,9 @@ if [ -z "$ROLLBACK_DIR" ]; then
     require_compose_v5
     require_docker
     MIGRATE_ARGS=("$TARGET_DIR" --yes --version "$TARGET_VERSION")
+    [ "$SNAPSHOT" -eq 0 ] || MIGRATE_ARGS+=(--snapshot)
     [ "$OFFLINE" -eq 0 ] || MIGRATE_ARGS+=(--offline)
-    log_info "正在迁移 3.7.0 之前部署的版本到 docker-v2..."
+    log_info "正在迁移旧版 Docker 到 docker-v2 v${TARGET_VERSION}..."
     "${SCRIPT_DIR}/internal/migrate.sh" "${MIGRATE_ARGS[@]}" || die "迁移失败，已停止后续升级"
     exit 0
   fi
@@ -101,6 +111,7 @@ require_compose_v5
 
 # ---------------- --rollback 分支 ----------------
 if [ -n "$ROLLBACK_DIR" ]; then
+  [ "$SNAPSHOT" -eq 0 ] || die "--snapshot 与 --rollback 不能同时使用"
   [ -d "$ROLLBACK_DIR" ] || die "回滚目录不存在: ${ROLLBACK_DIR}"
   ROLLBACK_DIR=$(cd "$ROLLBACK_DIR" && pwd -P)
   { [ -f "${ROLLBACK_DIR}/docker-compose.yaml" ] && [ -f "${ROLLBACK_DIR}/.env" ]; } \
@@ -108,6 +119,16 @@ if [ -n "$ROLLBACK_DIR" ]; then
   [ -f "${TARGET_DIR}/.env" ] || die "目标目录未安装（缺少 ${TARGET_DIR}/.env），请先运行 install.sh"
 
   require_docker
+  if compose_is_legacy_docker "$ROLLBACK_DIR/docker-compose.yaml"; then
+    [ -f "$SCRIPT_DIR/internal/legacy-rollback.sh" ] || die "缺少旧版回滚脚本，请使用完整仓库"
+    source "$SCRIPT_DIR/internal/legacy-rollback.sh"
+    exit 0
+  fi
+  compose_is_docker_v2 "$TARGET_DIR/docker-compose.yaml" && compose_is_docker_v2 "$ROLLBACK_DIR/docker-compose.yaml" \
+    || die "当前部署与 docker-v2 备份不匹配"
+  ROLLBACK_VERSION=$(env_get SWANLAB_VERSION "$ROLLBACK_DIR/.env")
+  validate_target_version "$ROLLBACK_VERSION"
+  if legacy_target_version "$ROLLBACK_VERSION"; then die "旧版本需要旧版 Docker 备份"; fi
   validate_env "${ROLLBACK_DIR}/.env" || die "备份的 .env 校验失败，当前配置未修改"
   ROLLBACK_OVERRIDE="${ROLLBACK_DIR}/docker-compose.override.yaml"
   ROLLBACK_COMPOSE=(-f "${ROLLBACK_DIR}/docker-compose.yaml")
