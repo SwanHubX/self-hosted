@@ -17,7 +17,19 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/transition.sh"
-source "${SCRIPT_DIR}/internal/localize.sh" || die "缺少本地化脚本，请使用完整仓库"
+
+has_external_data_services() {
+  local dir="$1" active
+  grep -q '^    profiles:' "$dir/docker-compose.yaml" 2>/dev/null || return 1
+  if grep -Eq '^[[:space:]]*(export[[:space:]]+)?(DATABASE_URL|DATABASE_URL_REPLICA|REDIS_URL|CLICKHOUSE_HOST|S3_PUBLIC_ENDPOINT|S3_PRIVATE_ENDPOINT)[[:space:]]*=.+' "$dir/.env" 2>/dev/null; then
+    return 0
+  fi
+  if [ "$(env_get SS_STORAGE_TYPE "$dir/.env")" = "remote" ]; then
+    return 0
+  fi
+  active=$(cd "$dir" && docker compose config --services 2>/dev/null) || return 1
+  [ "$(grep -Ec '^(postgres|redis|clickhouse|minio)$' <<< "$active")" -lt 4 ]
+}
 
 TARGET_DIR=""
 CHECK_ONLY=0
@@ -112,23 +124,12 @@ if [ -n "$ROLLBACK_DIR" ]; then
   ROLLBACK_VERSION=$(env_get SWANLAB_VERSION "$ROLLBACK_DIR/.env")
   validate_target_version "$ROLLBACK_VERSION"
   if legacy_target_version "$ROLLBACK_VERSION"; then die "旧版本需要旧版 Docker 备份"; fi
-  set -e
   stage_transition
-  prepare_localization
-  if [ -n "$LOCAL_BASE" ] || has_external_settings "$ROLLBACK_DIR" ||
-     { [ "$(env_get SWANLAB_LOCALIZED "$TARGET_DIR/.env")" = 1 ] &&
-       [ "$(env_get SWANLAB_LOCALIZED "$ROLLBACK_DIR/.env")" != 1 ]; }; then
-    check_no_cross_arch_override "$ROLLBACK_DIR"
-    check_no_cross_arch_override "$TARGET_DIR"
-    LOCAL_SERVICES="" build_local_bundle "$ROLLBACK_DIR" "${LOCAL_BASE:-$TARGET_DIR}" "$STAGE"
-    log_info "回滚沿用当前本地数据服务，忽略旧备份中的外接连接配置"
-  else
-    for f in "${transition_files[@]}" config; do
-      if [ -e "$ROLLBACK_DIR/$f" ]; then cp -a "$ROLLBACK_DIR/$f" "$STAGE/" || die "读取备份失败"; fi
-    done
-    if [ ! -f "$STAGE/docker-compose.vector.yaml" ]; then
-      render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl" || die "生成 Vector 配置失败"
-    fi
+  for f in "${transition_files[@]}" config; do
+    if [ -e "$ROLLBACK_DIR/$f" ]; then cp -a "$ROLLBACK_DIR/$f" "$STAGE/" || die "读取备份失败"; fi
+  done
+  if [ ! -f "$STAGE/docker-compose.vector.yaml" ]; then
+    render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl" || die "生成 Vector 配置失败"
   fi
   preflight_transition "$STAGE" v2
   log_info "运行目录: ${TARGET_DIR}"
@@ -136,7 +137,7 @@ if [ -n "$ROLLBACK_DIR" ]; then
   read -r -p "回滚将暂停写入、恢复配置和镜像版本并重启服务，不会回退数据库。继续? (y/N): " CONFIRM || die "已取消"
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
 
-  localize_before_switch
+  set -e
   backup_transition "$TARGET_DIR" rollback
   run_transition "$TARGET_DIR" "$STAGE" v2
   log_ok "回滚完成，操作前配置备份位于 $BACKUP_DIR"
@@ -180,11 +181,18 @@ check_disk_space "$CHECK_PATH" \
   warn \
   "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
 
+# 检测是否配置了外接数据服务
+EXTERNAL_DATA_DETECTED=0
+if has_external_data_services "$TARGET_DIR"; then
+  EXTERNAL_DATA_DETECTED=1
+  log_warn "检测到当前部署配置了外接数据服务。执行升级后将切换为本地数据服务，不再连接现有的外接数据服务。"
+  log_warn "原有外接数据不会被删除；升级完成后，可将原有数据重新导入升级后的本地数据服务。"
+fi
+
 # 配置校验
-set -e
-stage_transition
-prepare_localization
-validate_env "${LOCAL_BASE:-$TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
+if [ "$EXTERNAL_DATA_DETECTED" -eq 0 ]; then
+  validate_env "${TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
+fi
 render_check "${TARGET_DIR}"
 
 OVERRIDE_FILE=$(compose_override_file "$TARGET_DIR" || true)
@@ -193,9 +201,19 @@ if [ -z "$OVERRIDE_FILE" ] && [ -f "${TARGET_DIR}/docker-compose.override.yml" ]
   log_warn "检测到 docker-compose.override.yml；升级备份仅识别 .yaml 后缀，建议重命名为 docker-compose.override.yaml"
 fi
 
-cp "$SCRIPT_DIR/docker-compose.yaml" "${LOCAL_BASE:-$TARGET_DIR}/.env" "$STAGE/"
-cp -R "$SCRIPT_DIR/config" "$STAGE/config"
+set -e
+stage_transition
+cp "$SCRIPT_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$STAGE/"
+cp -a "$SCRIPT_DIR/config" "$STAGE/config"
 if [ -n "$OVERRIDE_FILE" ]; then cp "$OVERRIDE_FILE" "$STAGE/"; fi
+if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
+  for key in "${DATA_PASSWORD_KEYS[@]}"; do
+    if [ -z "$(env_get "$key" "$STAGE/.env")" ]; then
+      env_set "$key" "$(random_password)" "$STAGE/.env"
+      log_info "外接切换至本地数据服务：已为 ${key} 生成随机密码"
+    fi
+  done
+fi
 env_set SWANLAB_VERSION "$TARGET_VERSION" "$STAGE/.env"
 env_set VECTOR_REPLICAS "$REPLICAS" "$STAGE/.env"
 render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl"
@@ -224,10 +242,12 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   exit 0
 fi
 
+if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
+  log_warn "注意：继续升级后将不再连接现有的外接数据服务，改用本地数据服务（原外接数据可于升级后重新导入）。"
+fi
 read -r -p "升级将重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
 [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
 
-localize_before_switch
 backup_transition "$TARGET_DIR" upgrade
 run_transition "$TARGET_DIR" "$STAGE" v2
 

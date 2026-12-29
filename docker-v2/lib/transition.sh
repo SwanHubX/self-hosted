@@ -1,5 +1,5 @@
 #!/bin/bash
-# upgrade.sh 和迁移执行器共用。仅外接服务首次本地化时导入数据。
+# upgrade.sh 和迁移执行器共用。切换只管理部署配置，绝不复制或替换 data。
 transition_files=(.env docker-compose.yaml docker-compose.vector.yaml docker-compose.override.yaml fluent-bit.conf)
 
 stage_transition() {
@@ -57,7 +57,7 @@ apply_transition() {
   # 旧业务仍然需要当前 ClickHouse 的配置。
   if [ -d "$src/config" ]; then
     rm -rf "$dir/config" || return 1
-    cp -R "$src/config" "$dir/config" || return 1
+    cp -a "$src/config" "$dir/config" || return 1
   fi
 }
 
@@ -80,26 +80,22 @@ recover_transition() {
   local restore="$BACKUP_DIR"
   case "$phase" in
     paused) resume_house "$dir"; return ;;
-    legacy_paused) (cd "$dir" && docker compose start swanlab-house swanlab-server); return ;;
+    legacy_paused)
+      (cd "$dir" && docker compose start fluent-bit swanlab-house swanlab-server "${rotation[@]}")
+      return ;;
   esac
   if [ "$phase" = starting ]; then
     case "$mode" in
-      localize)
-        local -a added
-        read -r -a added <<< "$LOCAL_SERVICES"
-        (cd "$dir" && docker compose rm -sf "${added[@]}") || return 1 ;;
       to_legacy)
         (cd "$dir" && docker compose rm -sf traefik fluent-bit logrotate swanlab-server swanlab-house swanlab-next swanlab-cloud) || return 1 ;;
       migrate)
         # 新版可能已写入数据，不能再启动备份里的旧 Redis 和 MinIO。
         restore="$BACKUP_DIR/recovery"
-        (cd "$dir" && docker compose rm -sf "${v2_apps[@]}" "${vectors[@]}") || return 1 ;;
+        stop_v2_apps "$dir" || return 1 ;;
     esac
   fi
   apply_transition "$restore" "$dir" || return 1
-  if [ "$mode" = localize ]; then
-    (cd "$dir" && docker compose up -d --pull never --wait --wait-timeout 300)
-  elif [ "$mode" = legacy ]; then
+  if [ "$mode" = legacy ]; then
     start_legacy_services "$dir"
   elif [ "$mode" = migrate ]; then
     start_legacy_services "$dir" --no-recreate
@@ -119,7 +115,10 @@ transition_failed() {
     log_err "自动恢复失败，配置备份位于 $BACKUP_DIR。请检查容器状态和日志："
     printf 'cd %q && docker compose ps -a && docker compose logs --tail 100\n' "$dir" >&2
     local src="$BACKUP_DIR"
-    if [ "$mode" = migrate ] && [ "$phase" = starting ]; then src="$BACKUP_DIR/recovery"; fi
+    if [ "$mode" = migrate ] && [ "$phase" = starting ]; then
+      log_err "请先检查新版 Vector 和 ClickHouse，确认缓冲排空后再恢复旧业务，勿直接移除 Vector。"
+      exit "$status"
+    fi
     log_err "排除故障后，使用以下命令按原业务配置启动："
     printf 'cd %q && docker compose --project-directory %q --env-file %q -f %q' "$dir" "$dir" "$src/.env" "$src/docker-compose.yaml" >&2
     if [ -f "$src/docker-compose.override.yaml" ]; then printf ' -f %q' "$src/docker-compose.override.yaml" >&2; fi
@@ -134,30 +133,26 @@ v2_apps=(gateway gateway-plugins server-migrate minio-init swanlab-server swanla
 run_transition() (
   set -e
   dir="$1" target="$2" mode="$3" phase=ready
-  vectors=()
   trap 'transition_failed "$?"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   case "$mode" in
     migrate)
-      services=$(vector_services "$target")
-      [ -n "$services" ] || die "缺少 Vector 服务"
-      while IFS= read -r svc; do vectors+=("$svc"); done <<< "$services"
+      [ -n "$(vector_services "$target")" ] || die "缺少 Vector 服务"
       prepare_legacy_redis_aof || die "Redis AOF 准备失败"
+      rotation=()
+      if grep -q '^  logrotate:' "$dir/docker-compose.yaml" &&
+         [ -n "$(cd "$dir" && docker compose ps --status running -q logrotate)" ]; then
+        rotation=(logrotate)
+      fi
       phase=legacy_paused
-      (cd "$dir" && docker compose stop swanlab-house swanlab-server)
+      (cd "$dir" && docker compose stop swanlab-house swanlab-server "${rotation[@]}")
       save_legacy_redis_rdb
-      drain_poll
+      drain_poll || die "无法确认 Fluent Bit 已排空，已中止迁移"
       phase=switching
       (cd "$dir" && docker compose down) ;;
     to_legacy) stop_v2_apps "$dir" ;;
     legacy) : ;;
-    localize)
-      drain_transition "$dir"
-      phase=switching
-      (cd "$dir" && docker compose stop gateway swanlab-server swanlab-auth swanlab-cloud swanlab-next)
-      stop_vector_services "$dir"
-      copy_external_data "$4" ;;
     v2)
       drain_transition "$dir"
       phase=switching

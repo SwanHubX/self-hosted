@@ -22,8 +22,6 @@ jobs:
         run: |
           chmod +x tests/*.sh
           tests/docker-v2-entrypoint.sh
-          tests/docker-v2-localize.sh
-          tests/docker-v2-import.sh
           tests/docker-v2-check.sh
           tests/docker-v2-migrate-e2e.sh
           tests/docker-v2-install-i18n.sh

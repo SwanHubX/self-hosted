@@ -59,6 +59,8 @@ printf '%s\n' "$*" >> "${DOCKER_CALLS:?}"
 command="${1:-}"
 shift || true
 case "${command}" in
+  run) echo complete ;;
+  logs) echo "[engine] service has stopped (${PENDING:-0} pending tasks)" ;;
   info) exit 0 ;;
   context) exit 0 ;;
   ps) exit 0 ;;
@@ -98,6 +100,9 @@ case "${command}" in
     joined=" $* "
     case "${joined}" in
       *".Name"*) printf '/fake-container\n' ;;
+      *".State.ExitCode"*) echo 'exited 0' ;;
+      *".State.StartedAt"*) echo '2026-01-01T00:00:00Z' ;;
+      *".Image"*) echo 'clickhouse' ;;
       *".State.Status"*) printf 'running healthy\n' ;;
       *".State.Running"*) printf 'false\n' ;;
     esac
@@ -150,14 +155,35 @@ PY
     done
     if grep -E 'compose (stop|down|pull)|CONFIG SET' "$DOCKER_CALLS"; then fail "无效配置不应改变部署"; fi
     mv "$TMP_DIR/valid.env" "$RUN_DIR/.env"
+    if printf 'y\n' | PATH="$TMP_DIR/bin:$PATH" PENDING=1 bash "$ENTRYPOINT_SCRIPT" "$RUN_DIR" -o > "$TMP_DIR/pending" 2>&1; then
+      fail "Fluent Bit 有积压时不应迁移"
+    fi
+    grep -F '无法确认 Fluent Bit 已排空' "$TMP_DIR/pending"
+    grep -F 'compose start fluent-bit swanlab-house swanlab-server' "$DOCKER_CALLS"
+    if grep -F 'compose down' "$DOCKER_CALLS"; then fail "积压未排空不能 down"; fi
+    mv "$FAKE_REDIS_AOF_STATE" "$TMP_DIR/pending-aof"
+    mv "$RUN_DIR/backups" "$TMP_DIR/pending-backup"
+    : > "$DOCKER_CALLS"
     # 模拟新业务启动失败，恢复旧版时不能降级已启动的数据服务。
     cp -R "$RUN_DIR" "$TMP_DIR/fail-migrate"
     cat >> "$APP/lib/common.sh" <<'MOCK'
-if [ "${FAIL_MIGRATE:-0}" = 1 ]; then compose_up() { return 1; }; fi
+if [ "${FAIL_MIGRATE:-0}" = 1 ]; then
+  compose_up() { return 1; }
+  wait_vector_buffers_drained() { echo drain >> "$DOCKER_CALLS"; return "${DRAIN_RESULT:-0}"; }
+fi
 MOCK
     if printf 'y\n' | PATH="$TMP_DIR/bin:$PATH" FAIL_MIGRATE=1 bash "$ENTRYPOINT_SCRIPT" "$TMP_DIR/fail-migrate" -o > "$TMP_DIR/recovered" 2>&1; then
       fail "失败的迁移不应返回成功"
     fi
+    grep -Fx drain "$DOCKER_CALLS"
+    cp -R "$RUN_DIR" "$TMP_DIR/blocked"
+    : > "$DOCKER_CALLS"
+    if printf 'y\n' | PATH="$TMP_DIR/bin:$PATH" FAIL_MIGRATE=1 DRAIN_RESULT=1 bash "$ENTRYPOINT_SCRIPT" "$TMP_DIR/blocked" -o > "$TMP_DIR/blocked.log" 2>&1; then
+      fail "Vector 排空失败时不能恢复旧版"
+    fi
+    grep -Fx drain "$DOCKER_CALLS"
+    if grep -E 'compose rm .*vector-' "$DOCKER_CALLS"; then fail "不可移除有积压的 Vector"; fi
+    grep -F 'docker-compose.vector.yaml' "$TMP_DIR/blocked/docker-compose.yaml"
     grep -F '已恢复原服务' "$TMP_DIR/recovered" || { cat "$TMP_DIR/recovered"; fail "未恢复旧版业务"; }
     grep -F 'swanlab-server:v3.5.0' "$TMP_DIR/fail-migrate/docker-compose.yaml"
     grep -F 'redis-stack:7.4.0-v8' "$TMP_DIR/fail-migrate/docker-compose.yaml"

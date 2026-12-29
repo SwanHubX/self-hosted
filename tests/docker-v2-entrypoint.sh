@@ -309,4 +309,76 @@ grep -F 'swanlab-server:v3.5.0' "$LEGACY"/backups/pre-upgrade-*/docker-compose.y
 
 printf 'y\n' | bash "$APP/upgrade.sh" "$LEGACY" --rollback "$LEGACY"/backups/pre-upgrade-* -o
 grep -F 'swanlab-server:v3.5.0' "$LEGACY/docker-compose.yaml" || fail "未恢复旧版编排"
+
+echo "== 6. 外接数据服务部署升级提示 =="
+EXT_APP="${TMP_DIR}/ext-app"
+cp -R "${REPO_ROOT}/docker-v2" "${EXT_APP}"
+python3 - "${EXT_APP}/upgrade.sh" <<'PY_EXT_TEST'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+content = path.read_text()
+old = 'if [ "$CHECK_ONLY" -eq 0 ] && [ ! -t 0 ]; then\n  die "upgrade.sh 必须在交互终端中运行并人工确认；非交互环境只能使用 --check"\nfi\n'
+if old not in content:
+    raise SystemExit("upgrade.sh terminal guard changed; update test fixture")
+path.write_text(content.replace(old, "", 1))
+PY_EXT_TEST
+cat >> "${EXT_APP}/lib/common.sh" <<'EOF'
+require_docker() { :; }
+check_disk_space() { :; }
+pull_images() { :; }
+wait_vector_buffers_drained() { :; }
+wait_services_healthy() { :; }
+apply_system_log_ttl() { :; }
+docker() {
+  case "$*" in
+    "compose version"*) echo 5.0.0 ;;
+    "compose config"*) command docker "$@" ;;
+    *) return 0 ;;
+  esac
+}
+EOF
+
+EXT_DIR="${TMP_DIR}/ext-deploy"
+mkdir -p "${EXT_DIR}"
+cp -R "${EXT_APP}/config" "${EXT_DIR}/"
+cp "${EXT_APP}/.env.example" "${EXT_DIR}/.env"
+bash -c '
+  source "$1/lib/common.sh"
+  env_set SWANLAB_VERSION 3.7.0 "$2/.env"
+  env_set CLICKHOUSE_PASSWORD chpass "$2/.env"
+  env_set MINIO_ROOT_PASSWORD miniopass "$2/.env"
+  env_set DATABASE_URL "postgresql://remote:pw@db.example.com:5432/app" "$2/.env"
+  env_set VECTOR_REPLICAS 1 "$2/.env"
+  awk '\''
+    /^  postgres:$/ { print; print "    profiles: [\"postgres\"]"; next }
+    /^      postgres:$/ { print; print "        required: false"; next }
+    { print }
+  '\'' "$1/docker-compose.yaml" > "$2/docker-compose.yaml"
+  render_vector_services "$2" "$1/docker-compose.vector.yaml.tpl"
+' _ "${EXT_APP}" "${EXT_DIR}"
+
+ext_check=$(bash "${EXT_APP}/upgrade.sh" "${EXT_DIR}" --check --version 3.8.0 2>&1) \
+  || fail "外接数据服务部署 --check 失败: ${ext_check}"
+grep -F "不再连接现有的外接数据服务" <<<"${ext_check}" >/dev/null \
+  || fail "外接数据服务 --check 未提示不再连接外接数据服务: ${ext_check}"
+grep -F "重新导入升级后的本地数据服务" <<<"${ext_check}" >/dev/null \
+  || fail "外接数据服务 --check 未提示可重新导入本地数据服务: ${ext_check}"
+[ ! -d "${EXT_DIR}/backups" ] || fail "外接数据服务 --check 不应生成备份"
+
+ext_upgrade=$(printf 'y\n' | bash "${EXT_APP}/upgrade.sh" "${EXT_DIR}" -o --version 3.8.0 2>&1) \
+  || fail "外接数据服务部署升级失败: ${ext_upgrade}"
+grep -F "不再连接现有的外接数据服务" <<<"${ext_upgrade}" >/dev/null \
+  || fail "外接数据服务升级未提示不再连接外接数据服务: ${ext_upgrade}"
+grep -q '^POSTGRES_PASSWORD=.\+' "${EXT_DIR}/.env" || fail "升级切换本地服务后未补齐空的 POSTGRES_PASSWORD"
+grep -q '^SWANLAB_VERSION=3.8.0$' "${EXT_DIR}/.env" || fail "升级后未更新 SWANLAB_VERSION"
+! grep -q '^    profiles:' "${EXT_DIR}/docker-compose.yaml" || fail "升级后仍包含旧 profiles 配置"
+grep -q '^DATABASE_URL=' "${EXT_DIR}"/backups/pre-upgrade-*/.env || fail "升级前备份未保留原外接配置"
+
+post_check=$(bash "${EXT_APP}/upgrade.sh" "${EXT_DIR}" --check --version 3.8.0 2>&1) \
+  || fail "切换本地后再次 --check 失败: ${post_check}"
+if grep -F "不再连接现有的外接数据服务" <<<"${post_check}" >/dev/null; then
+  fail "切换本地后再次 --check 不应重复提示外接数据服务"
+fi
+
 echo "docker-v2 deployment entrypoint tests passed"

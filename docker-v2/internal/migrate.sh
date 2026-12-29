@@ -279,30 +279,56 @@ verify_migrated_redis() {
   fi
 }
 
-# 等待 ClickHouse 写入落盘（行数连续稳定即认为写完）
+# 从旧版容器只读挂载日志和 Tail 数据库，SQLite 仅操作临时副本。
+fluent_offsets_complete() {
+  docker run --rm -i --pull never --network none --volumes-from "$1:ro" \
+    --entrypoint sh "$2" -es <<'CHECK'
+test -d /metrics
+for file in /metrics/*.log; do
+  [ -e "$file" ] || continue
+  [ -f "$file" ] && [ -r "$file" ] || exit 1
+  [ -s "$file" ] || continue
+  # 最后一条不完整时，Tail 可能已推进 offset 但尚未发出记录。
+  [ "$(tail -c 1 "$file" | wc -l)" -eq 1 ] || exit 1
+  if [ ! -f /tmp/house.db ]; then cp /data/house.db* /tmp/; fi
+  inode=$(stat -c %i "$file")
+  size=$(stat -c %s "$file")
+  offset=$(clickhouse-local -q "SELECT max(offset) FROM sqlite('/tmp/house.db','in_tail_files') WHERE inode=$inode AND rotated=0")
+  [ "$offset" = "$size" ] || exit 1
+done
+echo complete
+CHECK
+}
+
+# 停止前先拒绝有重试或丢弃记录的实例；停止后再核对退出时的待处理任务。
+fluent_delivery_ok() {
+  docker logs --since "$2" "$1" 2>&1 | awk -v stopped="$3" '
+    /cannot be retried|failed to flush|retry limit|dropped records|\[error\]/ {failed=1}
+    /service has stopped \(0 pending tasks\)/ {empty=1}
+    END {exit (failed || (stopped && !empty)) ? 1 : 0}'
+}
+
 drain_poll() {
-  local last="" cur stable=0 failures=0 deadline=$((SECONDS + 150))
-  log_info "正在等待 ClickHouse 写入完成（最长 150s）..."
-  while [ $SECONDS -lt $deadline ]; do
-    cur=$(docker compose --project-directory "$LEGACY_ABS" exec -T clickhouse clickhouse-client \
-            --user swanlab --password "$CH_PASS" \
-            --query "SELECT sum(rows) FROM system.parts WHERE active AND database = 'app'" 2>/dev/null)
-    if [ -z "$cur" ]; then
-      failures=$((failures + 1))
-      [ "$failures" -ge 3 ] && return 1
-    else
-      failures=0
-      if [ "$cur" = "$last" ]; then
-        stable=$((stable + 1))
-        [ "$stable" -ge 2 ] && { log_ok "ClickHouse 数据已全部落盘（当前行数: ${cur}）"; return 0; }
-      else
-        stable=0
-      fi
-      last="$cur"
-    fi
+  local fb image started state deadline=$((SECONDS + 150))
+  fb=$(cd "$LEGACY_ABS" && docker compose ps --status running -q fluent-bit) || return 1
+  [ -n "$fb" ] || return 1
+  image=$(docker inspect --format '{{.Image}}' "$(cd "$LEGACY_ABS" && docker compose ps -q clickhouse)") || return 1
+  started=$(docker inspect --format '{{.State.StartedAt}}' "$fb") || return 1
+  log_info "正在核对 Fluent Bit 日志消费位置和发送积压..."
+  while [ "$(fluent_offsets_complete "$fb" "$image")" != complete ]; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 5
   done
-  return 1
+  fluent_delivery_ok "$fb" "$started" 0 || {
+    log_err "本次 Fluent Bit 运行期间存在发送异常或无法读取日志，请核对 ClickHouse 数据"
+    return 1
+  }
+  (cd "$LEGACY_ABS" && docker compose stop --timeout 60 fluent-bit) || return 1
+  state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$fb") || return 1
+  [ "$state" = "exited 0" ] || return 1
+  [ "$(fluent_offsets_complete "$fb" "$image")" = complete ] || return 1
+  fluent_delivery_ok "$fb" "$started" 1 || return 1
+  log_ok "Fluent Bit 已读至文件末尾，退出时无积压任务"
 }
 
 run_transition "$LEGACY_ABS" "$STAGE" migrate
@@ -323,8 +349,7 @@ echo "🧰 迁移备份: ${BACKUP_DIR}"
 echo
 echo "${bold}----- 后续操作 -----${reset}"
 echo "  1. 状态检查:     ${SCRIPT_DIR}/check.sh ${DEST_DIR}"
-echo "  2. 稳定运行后可清理旧版遗留数据卷:"
-echo "       docker volume rm swanlab-house fluent-bit"
+echo "  2. 请保留 swanlab-house 和 fluent-bit 数据卷，核对迁移前的实验指标。"
 echo
 echo "${bold}----- 回滚方法（如需恢复旧版）-----${reset}"
 rollback_hint
