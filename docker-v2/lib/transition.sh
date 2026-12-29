@@ -1,5 +1,5 @@
 #!/bin/bash
-# upgrade.sh 和迁移执行器共用。切换只管理部署配置，绝不复制或替换 data。
+# upgrade.sh 和迁移执行器共用。仅外接服务首次本地化时导入数据。
 transition_files=(.env docker-compose.yaml docker-compose.vector.yaml docker-compose.override.yaml fluent-bit.conf)
 
 stage_transition() {
@@ -84,6 +84,10 @@ recover_transition() {
   esac
   if [ "$phase" = starting ]; then
     case "$mode" in
+      localize)
+        local -a added
+        read -r -a added <<< "$LOCAL_SERVICES"
+        (cd "$dir" && docker compose rm -sf "${added[@]}") || return 1 ;;
       to_legacy)
         (cd "$dir" && docker compose rm -sf traefik fluent-bit logrotate swanlab-server swanlab-house swanlab-next swanlab-cloud) || return 1 ;;
       migrate)
@@ -93,7 +97,9 @@ recover_transition() {
     esac
   fi
   apply_transition "$restore" "$dir" || return 1
-  if [ "$mode" = legacy ]; then
+  if [ "$mode" = localize ]; then
+    (cd "$dir" && docker compose up -d --pull never --wait --wait-timeout 300)
+  elif [ "$mode" = legacy ]; then
     start_legacy_services "$dir"
   elif [ "$mode" = migrate ]; then
     start_legacy_services "$dir" --no-recreate
@@ -146,6 +152,12 @@ run_transition() (
       (cd "$dir" && docker compose down) ;;
     to_legacy) stop_v2_apps "$dir" ;;
     legacy) : ;;
+    localize)
+      drain_transition "$dir"
+      phase=switching
+      (cd "$dir" && docker compose stop gateway swanlab-server swanlab-auth swanlab-cloud swanlab-next)
+      stop_vector_services "$dir"
+      python3 "$LOCAL_TOOL" copy "$dir" "$target" "$BACKUP_DIR/manual-migration.txt" "$4" "$LOCAL_SERVICES" ;;
     v2)
       drain_transition "$dir"
       phase=switching

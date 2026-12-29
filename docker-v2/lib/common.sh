@@ -567,7 +567,8 @@ stop_vector_services() {
   services=$(vector_services "$run_dir") || return 1
   [ -n "$services" ] || { log_err "$(swanlab_msg "配置中未找到 Vector 服务" "No Vector services found in the configuration")"; return 1; }
   local -a service_list
-  read -r -a service_list <<< "$services"
+  service_list=()
+  while IFS= read -r service; do service_list+=("$service"); done <<< "$services"
   (cd "$run_dir" && docker compose stop --timeout 60 "${service_list[@]}") || return 1
   for service in $services; do
     ids=$(cd "$run_dir" && docker compose ps -aq "$service") || return 1

@@ -17,6 +17,7 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 source "${SCRIPT_DIR}/lib/transition.sh"
+source "${SCRIPT_DIR}/internal/localize.sh" || die "缺少本地化脚本，请使用完整仓库"
 
 TARGET_DIR=""
 CHECK_ONLY=0
@@ -111,12 +112,23 @@ if [ -n "$ROLLBACK_DIR" ]; then
   ROLLBACK_VERSION=$(env_get SWANLAB_VERSION "$ROLLBACK_DIR/.env")
   validate_target_version "$ROLLBACK_VERSION"
   if legacy_target_version "$ROLLBACK_VERSION"; then die "旧版本需要旧版 Docker 备份"; fi
+  set -e
   stage_transition
-  for f in "${transition_files[@]}" config; do
-    if [ -e "$ROLLBACK_DIR/$f" ]; then cp -a "$ROLLBACK_DIR/$f" "$STAGE/" || die "读取备份失败"; fi
-  done
-  if [ ! -f "$STAGE/docker-compose.vector.yaml" ]; then
-    render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl" || die "生成 Vector 配置失败"
+  prepare_localization
+  if [ -n "$LOCAL_BASE" ] || has_external_settings "$ROLLBACK_DIR" ||
+     { [ "$(env_get SWANLAB_LOCALIZED "$TARGET_DIR/.env")" = 1 ] &&
+       [ "$(env_get SWANLAB_LOCALIZED "$ROLLBACK_DIR/.env")" != 1 ]; }; then
+    check_no_cross_arch_override "$ROLLBACK_DIR"
+    check_no_cross_arch_override "$TARGET_DIR"
+    LOCAL_SERVICES="" build_local_bundle "$ROLLBACK_DIR" "${LOCAL_BASE:-$TARGET_DIR}" "$STAGE"
+    log_info "回滚沿用当前本地数据服务，忽略旧备份中的外接连接配置"
+  else
+    for f in "${transition_files[@]}" config; do
+      if [ -e "$ROLLBACK_DIR/$f" ]; then cp -a "$ROLLBACK_DIR/$f" "$STAGE/" || die "读取备份失败"; fi
+    done
+    if [ ! -f "$STAGE/docker-compose.vector.yaml" ]; then
+      render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl" || die "生成 Vector 配置失败"
+    fi
   fi
   preflight_transition "$STAGE" v2
   log_info "运行目录: ${TARGET_DIR}"
@@ -124,7 +136,7 @@ if [ -n "$ROLLBACK_DIR" ]; then
   read -r -p "回滚将暂停写入、恢复配置和镜像版本并重启服务，不会回退数据库。继续? (y/N): " CONFIRM || die "已取消"
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
 
-  set -e
+  localize_before_switch
   backup_transition "$TARGET_DIR" rollback
   run_transition "$TARGET_DIR" "$STAGE" v2
   log_ok "回滚完成，操作前配置备份位于 $BACKUP_DIR"
@@ -169,7 +181,10 @@ check_disk_space "$CHECK_PATH" \
   "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
 
 # 配置校验
-validate_env "${TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
+set -e
+stage_transition
+prepare_localization
+validate_env "${LOCAL_BASE:-$TARGET_DIR}/.env" || die "当前 .env 配置校验未通过，请先修正再升级"
 render_check "${TARGET_DIR}"
 
 OVERRIDE_FILE=$(compose_override_file "$TARGET_DIR" || true)
@@ -178,9 +193,7 @@ if [ -z "$OVERRIDE_FILE" ] && [ -f "${TARGET_DIR}/docker-compose.override.yml" ]
   log_warn "检测到 docker-compose.override.yml；升级备份仅识别 .yaml 后缀，建议重命名为 docker-compose.override.yaml"
 fi
 
-set -e
-stage_transition
-cp "$SCRIPT_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$STAGE/"
+cp "$SCRIPT_DIR/docker-compose.yaml" "${LOCAL_BASE:-$TARGET_DIR}/.env" "$STAGE/"
 cp -R "$SCRIPT_DIR/config" "$STAGE/config"
 if [ -n "$OVERRIDE_FILE" ]; then cp "$OVERRIDE_FILE" "$STAGE/"; fi
 env_set SWANLAB_VERSION "$TARGET_VERSION" "$STAGE/.env"
@@ -214,6 +227,7 @@ fi
 read -r -p "升级将重启服务（${CURRENT_VERSION:-?} → ${TARGET_VERSION}），继续? (y/N): " CONFIRM
 [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
 
+localize_before_switch
 backup_transition "$TARGET_DIR" upgrade
 run_transition "$TARGET_DIR" "$STAGE" v2
 

@@ -130,6 +130,16 @@ Common commands:
 
 The upgrade creates a configuration backup first. Put custom Compose settings, such as image overrides, in `docker-compose.override.yaml` in the run directory. Upgrades within the same architecture preserve this file.
 
+### Existing docker-v2 deployments with external storage
+
+On the first upgrade or rollback, the script imports external PostgreSQL, Redis, ClickHouse and S3 data into local services. Existing local data stays in place. Python 3.9+ is required. Back up and move any Compose overrides out of the run directory and verify the base configuration. Run `./upgrade.sh ./swanlab --check` to check destination paths, source access and disk space. Estimates exclude Redis, unreadable sources and temporary import space.
+
+Pause uploads and confirm that the databases and buckets belong to this deployment. The script copies the selected Redis logical database only after you confirm exclusive use. Current objects from the two S3 buckets go to `swanlab-public` and `swanlab-private` in local MinIO. Check existing links that use custom domains.
+
+**If a copy or verification fails, the affected service starts empty and the upgrade or rollback continues.** The external source stays intact. Before resuming uploads, review the terminal output and `backups/pre-localize-<timestamp>/manual-migration.txt`. Use the original `.env` alongside the report to migrate remaining data manually. Verify experiments, metrics and files before removing any incomplete copies listed in the report.
+
+The script verifies the original application version with local storage and backs up that configuration before switching versions. Rolling back to a backup with external settings keeps local storage. Conflicting destination data, unconfirmed Vector drainage or local startup failures stop the operation.
+
 ### Legacy Docker upgrades and rollback
 
 Before migrating or rolling back across architectures, back up any Compose override file, move it out of the run directory and verify the base configuration. Reapply customizations for the target architecture after the switch.

@@ -7,6 +7,7 @@ on:
       - "docker-v2/**"
       - "docker/docker-compose.yaml"
       - "tests/docker-v2-*.sh"
+      - "tests/docker-v2-*.py"
       - ".github/workflows/install-smoke.yml"
 
 jobs:
@@ -22,6 +23,8 @@ jobs:
         run: |
           chmod +x tests/*.sh
           tests/docker-v2-entrypoint.sh
+          tests/docker-v2-localize.sh
+          python3 -B tests/docker-v2-localize.py
           tests/docker-v2-check.sh
           tests/docker-v2-migrate-e2e.sh
           tests/docker-v2-install-i18n.sh
