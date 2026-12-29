@@ -199,27 +199,6 @@ elif [ "$RESUME_CONFIRM" -eq 1 ]; then
   log_info "$(swanlab_msg "检测到已有 .env，将先校验配置，再显示参数供确认" "Existing .env file detected. The configuration will be validated first, then displayed for confirmation.")"
 fi
 
-# 所有输入来源都已解析完毕，写入配置前检查最终数据目录。
-DISK_CHECK_PATH=$(resolve_deployment_data_root "$RUN_DIR" "$DATA_PATH")
-if deployment_data_root_has_data "$DISK_CHECK_PATH"; then
-  die "$(swanlab_msg "在 ${DATA_PATH} 检测到存量数据，但 ${RUN_DIR} 缺少可识别的旧版部署文件。为避免新凭据无法打开既有数据库或遗漏 Redis 持久化转换，安装已中止；请恢复原 .env 与 docker-compose.yaml 后重试" "Existing data was found at ${DATA_PATH}, but ${RUN_DIR} has no recognizable legacy deployment files. Installation stopped to avoid opening existing databases with new credentials or skipping the Redis persistence conversion. Restore the original .env and docker-compose.yaml, then retry.")"
-fi
-
-# ---- 3.5 磁盘空间检查 ----
-DISK_VECTOR=$(vector_replicas "$ENV_FILE")
-if [ "$SKIP_INPUT" -eq 0 ]; then
-  DISK_PER_VECTOR=$(awk -v b="$VECTOR_BUFFER_MAX_SIZE" 'BEGIN { g = int((b * 4 + 1073741823) / 1073741824); print (g < 1 ? 1 : g) }')
-  DISK_RECOMMENDED=$((DISK_VECTOR * DISK_PER_VECTOR + VECTOR_DISK_MIN_FREE_GIB))
-else
-  DISK_PER_VECTOR=$(vector_disk_per_instance_gib "$ENV_FILE")
-  DISK_RECOMMENDED=$(vector_disk_recommended "$DISK_VECTOR" "$ENV_FILE")
-fi
-if [ "$SKIP_INPUT" -eq 1 ]; then
-  check_disk_space "$DISK_CHECK_PATH" "$DISK_RECOMMENDED" warn "$DISK_PER_VECTOR"
-else
-  check_disk_space "$DISK_CHECK_PATH" "$DISK_RECOMMENDED" confirm "$DISK_PER_VECTOR"
-fi
-
 SEED_PROJECT=$(seed_get COMPOSE_PROJECT_NAME)
 if [ -n "$SEED_PROJECT" ] && [ "$SEED_PROJECT" != "swanlab" ]; then
   log_warn "$(swanlab_msg "COMPOSE_PROJECT_NAME 固定为 swanlab（忽略 .env 中的 ${SEED_PROJECT}）" "COMPOSE_PROJECT_NAME is fixed to swanlab (ignoring ${SEED_PROJECT} in .env)")"
@@ -268,6 +247,32 @@ render_vector_compose "${STAGE_DIR}/docker-compose.vector.yaml" \
 validate_env "$STAGE_ENV" || die "$(swanlab_msg "配置校验未通过，请修正 ${ENV_FILE} 后重试" "Configuration validation failed. Fix ${ENV_FILE} and try again.")"
 render_check "$STAGE_DIR" "${ENV_FILE}"
 
+# 让 Compose 处理 .env 的引号、注释和变量替换。相对路径按最终运行目录解释。
+EFFECTIVE_DATA_PATH=$(cd "$STAGE_DIR" && docker compose config --environment |
+  awk '/^DATA_PATH=/ { print substr($0, 11); found=1 } END { if (!found) exit 1 }') \
+  || die "$(swanlab_msg "无法解析 Compose 数据目录" "Failed to resolve the Compose data directory")"
+# 运行目录必须存在，文件系统才能沿 ../ 检查相邻目录中的数据。
+mkdir -p "$RUN_DIR" || die "$(swanlab_msg "无法创建运行目录" "Failed to create run directory")"
+DISK_CHECK_PATH=$(resolve_deployment_data_root "$RUN_DIR" "${EFFECTIVE_DATA_PATH:-./data}")
+if deployment_data_root_has_data "$DISK_CHECK_PATH"; then
+  die "$(swanlab_msg "在 ${DISK_CHECK_PATH} 检测到存量数据，但 ${RUN_DIR} 缺少可识别的旧版部署文件。为避免新凭据无法打开既有数据库或遗漏 Redis 持久化转换，安装已中止；请恢复原 .env 与 docker-compose.yaml 后重试" "Existing data was found at ${DISK_CHECK_PATH}, but ${RUN_DIR} has no recognizable legacy deployment files. Installation stopped to avoid opening existing databases with new credentials or skipping the Redis persistence conversion. Restore the original .env and docker-compose.yaml, then retry.")"
+fi
+
+# ---- 6.1 磁盘空间检查 ----
+DISK_VECTOR=$(vector_replicas "$ENV_FILE")
+if [ "$SKIP_INPUT" -eq 0 ]; then
+  DISK_PER_VECTOR=$(awk -v b="$VECTOR_BUFFER_MAX_SIZE" 'BEGIN { g = int((b * 4 + 1073741823) / 1073741824); print (g < 1 ? 1 : g) }')
+  DISK_RECOMMENDED=$((DISK_VECTOR * DISK_PER_VECTOR + VECTOR_DISK_MIN_FREE_GIB))
+else
+  DISK_PER_VECTOR=$(vector_disk_per_instance_gib "$ENV_FILE")
+  DISK_RECOMMENDED=$(vector_disk_recommended "$DISK_VECTOR" "$ENV_FILE")
+fi
+if [ "$SKIP_INPUT" -eq 1 ]; then
+  check_disk_space "$DISK_CHECK_PATH" "$DISK_RECOMMENDED" warn "$DISK_PER_VECTOR"
+else
+  check_disk_space "$DISK_CHECK_PATH" "$DISK_RECOMMENDED" confirm "$DISK_PER_VECTOR"
+fi
+
 if [ "$RESUME_CONFIRM" -eq 1 ]; then
   echo "$(swanlab_msg "检测到已有 .env 配置，校验通过。请确认本次安装参数：" "Existing .env configuration detected and validated. Confirm the installation settings:")"
   print_config_summary
@@ -284,7 +289,6 @@ pull_images "${STAGE_DIR}" "${OFFLINE}" \
 
 # ---- 8. 写入运行目录 ----
 log_info "$(swanlab_msg "生成运行目录配置 ${RUN_DIR}/.env（来源: ${ENV_FILE}）" "Generating ${RUN_DIR}/.env from ${ENV_FILE}")"
-mkdir -p "${RUN_DIR}"
 chmod 600 "$STAGE_ENV"
 mv "$STAGE_ENV" "${RUN_DIR}/.env"
 chmod 600 "${RUN_DIR}/.env"

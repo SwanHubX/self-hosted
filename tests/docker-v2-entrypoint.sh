@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# docker-v2 部署入口与存量部署识别测试（不依赖 Docker）
+# docker-v2 部署入口与存量部署识别测试（安装用例只需 Compose CLI，无需 Docker 守护进程）
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -187,7 +187,7 @@ assert_install_rejects() {
 : > "${MIGRATE_CAPTURE}"
 assert_install_rejects "${V2}" "upgrade.sh"
 assert_install_rejects "${UNKNOWN}" "Unrecognized docker-compose.yaml"
-# 数据目录检查在环境检查之后，仅在安装测试副本中跳过 Docker 依赖。
+# 数据目录检查在环境检查之后，仅跳过守护进程和版本检查，使用真实 Compose 解析配置。
 cp "${APP}/lib/common.sh" "${TMP_DIR}/common.orig"
 cat >> "${APP}/lib/common.sh" <<'EOF'
 require_docker() { :; }
@@ -199,6 +199,12 @@ assert_install_rejects "${DATA_ONLY}" "Existing data"
 assert_install_rejects "${FRESH}" "Existing data" -d "${DATA_ONLY}/data"
 printf 'DATA_PATH=../data-only/data/\n' > "${TMP_DIR}/seed.env"
 assert_install_rejects "${FRESH}" "Existing data" --env-file "${TMP_DIR}/seed.env"
+for value in '"../data-only/data"' "'../data-only/data'" '"${ROOT}/data" # existing'; do
+  printf 'ROOT=../data-only\nDATA_PATH=%s\n' "$value" > "${TMP_DIR}/seed.env"
+  assert_install_rejects "${FRESH}" "Existing data" --env-file "${TMP_DIR}/seed.env"
+done
+assert_install_rejects "${TMP_DIR}/new-run" "Existing data" --env-file "${TMP_DIR}/seed.env"
+[ ! -e "${TMP_DIR}/new-run/.env" ] || fail "新运行目录不应写入配置"
 [ ! -e "${FRESH}/.env" ] || fail "存量数据检查应早于配置写入"
 mv "${TMP_DIR}/common.orig" "${APP}/lib/common.sh"
 [ ! -s "${MIGRATE_CAPTURE}" ] || fail "拒绝分支不应调用迁移"
