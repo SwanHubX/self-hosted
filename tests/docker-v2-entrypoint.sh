@@ -207,6 +207,14 @@ docker() {
   case "$*" in
     "compose version --short") echo "${TEST_COMPOSE_VERSION:-5.0.0}" ;;
     info) return "${TEST_DOCKER_STATUS:-0}" ;;
+    "ps --filter name="*)
+      local name=${3#*/}
+      name=${name%?}
+      if [ "$name" != "${TEST_STOPPED:-}" ]; then echo "$name"; fi ;;
+    "ps -a --filter label=com.docker.compose.project=swanlab"*) echo "${TEST_PROJECT_ID:-}" ;;
+    inspect*working_dir*) echo /other ;;
+    inspect*com.docker.compose.service*) echo "${TEST_SERVICE:-gateway}" ;;
+    inspect*) echo /other-container ;;
     *) return 1 ;;
   esac
 }
@@ -239,6 +247,11 @@ assert_legacy_check_fails "MINIO_ROOT_PASSWORD"
 mv "${LEGACY}/.env.orig" "${LEGACY}/.env"
 TEST_COMPOSE_VERSION=2.0.0 assert_legacy_check_fails "docker compose >= v5.0"
 TEST_DOCKER_STATUS=1 assert_legacy_check_fails "无法连接 Docker"
+
+TEST_STOPPED=swanlab-server assert_legacy_check_fails "swanlab-server 未运行"
+TEST_PROJECT_ID=foreign assert_legacy_check_fails "其他目录存在同名项目"
+TEST_PROJECT_ID=moved TEST_SERVICE=postgres bash "$APP/upgrade.sh" "$LEGACY" --check >/dev/null \
+  || fail "旧版运行目录移动后应允许预检"
 
 check_output=$(env SWANLAB_SCRIPT_LANG=zh bash "${APP}/upgrade.sh" "${LEGACY}" --check 2>&1) \
   || fail "upgrade.sh --check 不应修改旧版部署"

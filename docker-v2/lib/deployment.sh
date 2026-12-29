@@ -157,3 +157,35 @@ start_legacy_services() {
     done
   done
 }
+
+project_containers_within_legacy_compose() {
+  local project="$1" compose="$2" ids id svc
+  ids=$(docker ps -a --filter "label=com.docker.compose.project=${project}" --format '{{.ID}}' 2>/dev/null) || return 1
+  for id in $ids; do
+    svc=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null) || return 1
+    grep -qE "^  ${svc}:" "$compose" 2>/dev/null || return 1
+  done
+  return 0
+}
+
+check_legacy_migration_runtime() {
+  local dir="$1" project="$2" c running
+  local containers="swanlab-postgres swanlab-redis swanlab-clickhouse swanlab-minio swanlab-fluentbit swanlab-house swanlab-server"
+  for c in $containers; do
+    running=$(docker ps --filter "name=^/${c}$" --format '{{.Names}}' 2>/dev/null) || die "无法查询旧版容器 $c"
+    [ "$running" = "$c" ] \
+      || die "旧版容器 ${c} 未运行。迁移前请确保旧版所有服务正常启动（可在 ${dir} 执行 docker compose up -d 后重试）"
+  done
+
+  if foreign_project_container "$dir" "$project"; then
+    if project_containers_within_legacy_compose "$project" "$dir/docker-compose.yaml"; then
+      log_warn "检测到旧版容器 ${FOREIGN_CONTAINER} 记录的启动目录为 ${FOREIGN_WD}（与当前目录 ${dir} 不同）"
+      log_warn "目录可能曾被移动或重命名，已确认为待迁移的旧版部署，继续执行"
+    else
+      die "检测到其他目录存在同名项目（${project}）的容器: ${FOREIGN_CONTAINER}
+       • 容器所在目录: ${FOREIGN_WD}
+       • 当前传入目录: ${dir}
+    该容器不属于本次迁移的旧版部署。请确认传入目录是否正确，或先在对应目录执行 docker compose down 后重试。"
+    fi
+  fi
+}

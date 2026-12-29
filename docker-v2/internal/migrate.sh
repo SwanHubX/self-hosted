@@ -17,9 +17,6 @@ source "${SCRIPT_DIR}/lib/common.sh"
 
 # 项目名固定为 swanlab（原地迁移依赖同名网络）
 PROJECT_NAME="swanlab"
-# 旧版部署的业务容器列表
-LEGACY_CONTAINERS="swanlab-postgres swanlab-redis swanlab-clickhouse swanlab-minio swanlab-fluentbit swanlab-house swanlab-server"
-
 LEGACY_DIR=""
 TO_DIR=""
 OFFLINE=0
@@ -119,35 +116,7 @@ LEGACY_VERSION=$(grep -oE 'swanlab-server:v[0-9]+\.[0-9]+\.[0-9]+' "$LEGACY_COMP
 validate_target_version "$TARGET_VERSION"
 if legacy_target_version "$TARGET_VERSION"; then die "迁移目标版本不能低于 3.7.0"; fi
 
-# ---------------- 2. 检查旧版容器运行状态 ----------------
-for c in $LEGACY_CONTAINERS; do
-  running=$(docker ps --filter "name=^/${c}$" --format '{{.Names}}' 2>/dev/null)
-  [ "$running" = "$c" ] \
-    || die "旧版容器 ${c} 未运行。迁移前请确保旧版所有服务正常启动（可在 ${LEGACY_ABS} 执行 docker compose up -d 后重试）"
-done
-
-# ---------------- 3. 项目冲突检查 ----------------
-project_containers_within_legacy_compose() {
-  local ids id svc
-  ids=$(docker ps -a --filter "label=com.docker.compose.project=${PROJECT_NAME}" --format '{{.ID}}' 2>/dev/null)
-  for id in $ids; do
-    svc=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id" 2>/dev/null)
-    grep -qE "^  ${svc}:" "$LEGACY_COMPOSE" 2>/dev/null || return 1
-  done
-  return 0
-}
-
-if foreign_project_container "$LEGACY_DIR" "$PROJECT_NAME"; then
-  if project_containers_within_legacy_compose; then
-    log_warn "检测到旧版容器 ${FOREIGN_CONTAINER} 记录的启动目录为 ${FOREIGN_WD}（与当前目录 ${LEGACY_ABS} 不同）"
-    log_warn "目录可能曾被移动或重命名，已确认为待迁移的旧版部署，继续执行"
-  else
-    die "检测到其他目录存在同名项目（${PROJECT_NAME}）的容器: ${FOREIGN_CONTAINER}
-     • 容器所在目录: ${FOREIGN_WD}
-     • 当前传入目录: ${LEGACY_ABS}
-  该容器不属于本次迁移的旧版部署。请确认传入目录是否正确，或先在对应目录执行 docker compose down 后重试。"
-  fi
-fi
+check_legacy_migration_runtime "$LEGACY_ABS" "$PROJECT_NAME"
 
 # ---------------- 4. 检查 --to 目标目录 ----------------
 if [ -n "$TO_DIR" ]; then
