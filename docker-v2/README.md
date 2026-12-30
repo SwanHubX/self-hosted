@@ -109,7 +109,7 @@ cd self-hosted/docker-v2
 | `--check` | 只执行升级前检查，不修改部署。可用于非交互环境。 |
 | `--version X.Y.Z` | 指定目标版本，格式为三段数字，例如 `3.7.0`。省略时使用当前模板 `.env.example` 中的版本。 |
 | `--offline`、`-o` | 离线升级，跳过镜像拉取并检查本机是否已有所需镜像。 |
-| `--rollback 备份目录` | 按备份恢复配置和镜像版本。保留当前数据。不能与 `--version` 同用。 |
+| `--rollback 备份目录` | docker-v2 回滚到 docker-v2 时仅从备份读取业务版本。不能与 `--version` 同用。 |
 
 常见用法：
 
@@ -124,7 +124,7 @@ cd self-hosted/docker-v2
 ./upgrade.sh ./swanlab --version 3.7.0
 ./upgrade.sh ./swanlab --offline
 
-# 根据升级输出的备份目录回滚配置
+# 根据升级输出的备份目录回滚业务版本
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<时间戳>
 ```
 
@@ -132,7 +132,7 @@ cd self-hosted/docker-v2
 
 ### 已外接数据库或对象存储的 docker-v2 部署
 
-当前版本不再适配外接数据服务，全部数据服务均运行在本机。对曾配置外接数据服务的部署执行 `./upgrade.sh` 时，脚本会提示升级后将不再连接现有的外接数据服务并切换为本地数据服务；原有外接数据不会被删除，升级前的连接配置保存在 `backups/pre-upgrade-<时间戳>/.env` 中。升级完成后，可将原有数据重新导入升级后的本地数据服务。
+如果当前 docker-v2 部署使用外接数据服务，升级或回滚都会切换到本地数据服务。外接数据不会被删除，也不会自动导入。此后升级和回滚继续使用本地数据服务，即使选用切换前的备份也不会重新连接外接服务。原连接配置保存在运行目录的 `backups/pre-upgrade-<时间戳>/.env` 或 `backups/pre-rollback-<时间戳>/.env` 中。
 
 ### 旧版 Docker 升级与回滚
 

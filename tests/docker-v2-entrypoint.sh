@@ -334,6 +334,7 @@ docker() {
   case "$*" in
     "compose version"*) echo 5.0.0 ;;
     "compose config"*) command docker "$@" ;;
+    "compose up "*) echo "$*" >> "$PWD/up.log" ;;
     *) return 0 ;;
   esac
 }
@@ -380,5 +381,42 @@ post_check=$(bash "${EXT_APP}/upgrade.sh" "${EXT_DIR}" --check --version 3.8.0 2
 if grep -F "不再连接现有的外接数据服务" <<<"${post_check}" >/dev/null; then
   fail "切换本地后再次 --check 不应重复提示外接数据服务"
 fi
+
+echo "== 7. 外接切换本地后仅回滚业务版本 =="
+cp "$EXT_DIR/.env" "$TMP_DIR/before.env"
+cat >> "$EXT_APP/lib/common.sh" <<'EOF'
+wait_services_healthy() {
+  [ "${FAIL_ROLLBACK:-0}" != 1 ] || grep -qx 'SWANLAB_VERSION=3.8.0' "$1/.env"
+}
+EOF
+: > "$EXT_DIR/up.log"
+if printf 'y\n' | FAIL_ROLLBACK=1 bash "$EXT_APP/upgrade.sh" "$EXT_DIR" --rollback "$EXT_DIR"/backups/pre-upgrade-* -o; then
+  fail "健康检查失败时应中止回滚"
+fi
+cmp "$TMP_DIR/before.env" "$EXT_DIR/.env"
+[ "$(grep -c -- '--no-deps' "$EXT_DIR/up.log")" -eq 2 ] || fail "回滚失败后应仅恢复业务服务"
+sed 's/^SWANLAB_VERSION=.*/SWANLAB_VERSION=3.7.0/' "$EXT_DIR/.env" > "$TMP_DIR/expected.env"
+cp "$EXT_DIR/docker-compose.yaml" "$TMP_DIR/local.yaml"
+: > "$EXT_DIR/up.log"
+printf 'y\n' | bash "$EXT_APP/upgrade.sh" "$EXT_DIR" --rollback "$EXT_DIR"/backups/pre-upgrade-* -o
+cmp "$TMP_DIR/expected.env" "$EXT_DIR/.env"
+cmp "$TMP_DIR/local.yaml" "$EXT_DIR/docker-compose.yaml"
+grep -Fx 'compose up -d --pull never --no-deps swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next' "$EXT_DIR/up.log" || fail "应仅启动业务服务"
+
+echo "== 8. 当前外接时首次回滚切换本地，后续升级和回滚沿用本地服务 =="
+FIRST="$TMP_DIR/rollback-first"
+cp -R "$EXT_DIR"/backups/pre-upgrade-* "$FIRST"
+sed -i.bak 's/^SWANLAB_VERSION=.*/SWANLAB_VERSION=3.8.0/' "$FIRST/.env"
+# 本地备份中的密码不能覆盖当前部署。
+sed -i.bak 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=backup-only/' "$EXT_DIR/.env"
+printf 'y\n' | bash "$EXT_APP/upgrade.sh" "$FIRST" --rollback "$EXT_DIR" -o
+grep -qx 'SWANLAB_VERSION=3.7.0' "$FIRST/.env"
+grep -E '^POSTGRES_PASSWORD=.+' "$FIRST/.env" | grep -vq 'backup-only' || fail "未生成独立的本地密码"
+cmp "$TMP_DIR/local.yaml" "$FIRST/docker-compose.yaml"
+cp "$FIRST/.env" "$TMP_DIR/first-local.env"
+printf 'y\n' | bash "$EXT_APP/upgrade.sh" "$FIRST" --version 3.9.0 -o
+printf 'y\n' | bash "$EXT_APP/upgrade.sh" "$FIRST" --rollback "$FIRST"/backups/pre-rollback-* -o
+sed 's/^SWANLAB_VERSION=.*/SWANLAB_VERSION=3.8.0/' "$TMP_DIR/first-local.env" | cmp - "$FIRST/.env"
+cmp "$TMP_DIR/local.yaml" "$FIRST/docker-compose.yaml"
 
 echo "docker-v2 deployment entrypoint tests passed"

@@ -7,7 +7,7 @@
 #   --check             仅执行升级前检查（版本、磁盘、配置与容器状态），不做修改
 #   --version X.Y.Z     指定目标版本（默认取模板 .env.example 中的 SWANLAB_VERSION）
 #   --offline | -o      离线模式：跳过拉取，仅校验本地镜像
-#   --rollback <dir>    恢复业务版本和配置，保留当前数据
+#   --rollback <dir>    v2 同架构回滚仅从备份读取业务版本
 #
 # 注意：升级会短暂中断服务，请在维护窗口执行。
 # 自定义配置（如覆盖镜像）请写入运行目录的 docker-compose.override.yaml，同架构升级会保留，跨架构迁移和回滚不支持。
@@ -105,6 +105,58 @@ fi
 
 require_compose_v5
 
+# 升级和首次从外接切换到本地的回滚共用同一份本地模板。
+prepare_local_template() {
+  local OLD_VECTOR_SERVICES REPLICAS NEW_VECTOR_SERVICES LOST_VECTOR svc key
+  # 若旧 .env 未设置 VECTOR_REPLICAS，则按当前实例数补齐
+  OLD_VECTOR_SERVICES=$(vector_services "$TARGET_DIR") || die "无法解析当前配置中的 Vector 服务"
+  REPLICAS=$(env_get VECTOR_REPLICAS "${TARGET_DIR}/.env")
+  if [ -z "$REPLICAS" ]; then
+    REPLICAS=$(printf '%s\n' "$OLD_VECTOR_SERVICES" | awk 'NF {n++} END {print n+0}')
+    [ "$REPLICAS" -ge 1 ] || REPLICAS=1
+    log_info "将在 .env 中补充 VECTOR_REPLICAS=${REPLICAS}"
+  fi
+  case "$REPLICAS" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${REPLICAS}'）" ;; esac
+  [ "$REPLICAS" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${REPLICAS}）"
+  echo "  Vector 实例: ${REPLICAS}"
+
+  stage_transition
+  cp "$SCRIPT_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$STAGE/"
+  cp -a "$SCRIPT_DIR/config" "$STAGE/config"
+  if [ -n "$OVERRIDE_FILE" ]; then cp "$OVERRIDE_FILE" "$STAGE/"; fi
+  if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
+    for key in "${DATA_PASSWORD_KEYS[@]}"; do
+      if [ -z "$(env_get "$key" "$STAGE/.env")" ]; then
+        env_set "$key" "$(random_password)" "$STAGE/.env"
+        log_info "外接切换至本地数据服务：已为 ${key} 生成随机密码"
+      fi
+    done
+  fi
+  env_set SWANLAB_VERSION "$1" "$STAGE/.env"
+  env_set VECTOR_REPLICAS "$REPLICAS" "$STAGE/.env"
+  render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl"
+  NEW_VECTOR_SERVICES=$(vector_services "$STAGE") || die "无法解析新版本服务列表"
+  [ -n "$NEW_VECTOR_SERVICES" ] || die "新版本配置中缺少 Vector 服务"
+  LOST_VECTOR=""
+  for svc in $OLD_VECTOR_SERVICES; do
+    case " $(printf '%s' "$NEW_VECTOR_SERVICES" | tr '\n' ' ') " in
+      *" $svc "*) ;;
+      *) LOST_VECTOR="${LOST_VECTOR} ${svc}" ;;
+    esac
+  done
+  if [ -n "$LOST_VECTOR" ]; then
+    log_err "新配置中缺少以下 Vector 服务:${LOST_VECTOR}"
+    log_err "本次操作会覆盖 ${TARGET_DIR}/docker-compose.yaml，请将自定义服务迁移到 ${TARGET_DIR}/docker-compose.override.yaml 后重试。"
+    exit 1
+  fi
+}
+
+EXTERNAL_DATA_DETECTED=0
+if has_external_data_services "$TARGET_DIR"; then
+  EXTERNAL_DATA_DETECTED=1
+fi
+OVERRIDE_FILE=$(compose_override_file "$TARGET_DIR" || true)
+
 # ---------------- --rollback 分支 ----------------
 if [ -n "$ROLLBACK_DIR" ]; then
   [ -d "$ROLLBACK_DIR" ] || die "回滚目录不存在: ${ROLLBACK_DIR}"
@@ -124,22 +176,29 @@ if [ -n "$ROLLBACK_DIR" ]; then
   ROLLBACK_VERSION=$(env_get SWANLAB_VERSION "$ROLLBACK_DIR/.env")
   validate_target_version "$ROLLBACK_VERSION"
   if legacy_target_version "$ROLLBACK_VERSION"; then die "旧版本需要旧版 Docker 备份"; fi
-  stage_transition
-  for f in "${transition_files[@]}" config; do
-    if [ -e "$ROLLBACK_DIR/$f" ]; then cp -a "$ROLLBACK_DIR/$f" "$STAGE/" || die "读取备份失败"; fi
-  done
-  if [ ! -f "$STAGE/docker-compose.vector.yaml" ]; then
-    render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl" || die "生成 Vector 配置失败"
+  set -e
+  if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
+    ROLLBACK_MODE=v2
+    log_warn "当前部署使用外接数据服务。回滚将切换到本地数据服务，原外接数据不会被删除或自动导入。"
+    prepare_local_template "$ROLLBACK_VERSION"
+    PROMPT="将切换到本地数据服务并回滚业务版本至 ${ROLLBACK_VERSION}。"
+  else
+    ROLLBACK_MODE=app_version
+    stage_transition
+    for f in "${transition_files[@]}" config; do
+      if [ -e "$TARGET_DIR/$f" ]; then cp -a "$TARGET_DIR/$f" "$STAGE/"; fi
+    done
+    env_set SWANLAB_VERSION "$ROLLBACK_VERSION" "$STAGE/.env"
+    PROMPT="回滚将暂停写入，仅回滚业务版本至 ${ROLLBACK_VERSION}，保留当前配置和本地数据服务。"
   fi
   preflight_transition "$STAGE" v2
   log_info "运行目录: ${TARGET_DIR}"
   log_info "回滚备份: ${ROLLBACK_DIR}"
-  read -r -p "回滚将暂停写入、恢复配置和镜像版本并重启服务，不会回退数据库。继续? (y/N): " CONFIRM || die "已取消"
+  read -r -p "${PROMPT}继续? (y/N): " CONFIRM || die "已取消"
   [[ "$CONFIRM" =~ ^[Yy]$ ]] || die "已取消"
 
-  set -e
   backup_transition "$TARGET_DIR" rollback
-  run_transition "$TARGET_DIR" "$STAGE" v2
+  run_transition "$TARGET_DIR" "$STAGE" "$ROLLBACK_MODE"
   log_ok "回滚完成，操作前配置备份位于 $BACKUP_DIR"
   exit 0
 fi
@@ -157,18 +216,6 @@ if [ "$CURRENT_VERSION" = "$TARGET_VERSION" ]; then
   log_warn "当前版本与目标版本相同，将继续重新部署"
 fi
 
-# 若旧 .env 未设置 VECTOR_REPLICAS，则按当前实例数补齐
-OLD_VECTOR_SERVICES=$(vector_services "$TARGET_DIR") || die "无法解析当前配置中的 Vector 服务"
-REPLICAS=$(env_get VECTOR_REPLICAS "${TARGET_DIR}/.env")
-if [ -z "$REPLICAS" ]; then
-  REPLICAS=$(printf '%s\n' "$OLD_VECTOR_SERVICES" | awk 'NF {n++} END {print n+0}')
-  [ "$REPLICAS" -ge 1 ] || REPLICAS=1
-  log_info "将在 .env 中补充 VECTOR_REPLICAS=${REPLICAS}"
-fi
-case "$REPLICAS" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${REPLICAS}'）" ;; esac
-[ "$REPLICAS" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${REPLICAS}）"
-echo "  Vector 实例: ${REPLICAS}"
-
 # 检查数据目录磁盘空间
 DATA_PATH_V=$(env_get DATA_PATH "${TARGET_DIR}/.env")
 [ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
@@ -182,9 +229,7 @@ check_disk_space "$CHECK_PATH" \
   "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
 
 # 检测是否配置了外接数据服务
-EXTERNAL_DATA_DETECTED=0
-if has_external_data_services "$TARGET_DIR"; then
-  EXTERNAL_DATA_DETECTED=1
+if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
   log_warn "检测到当前部署配置了外接数据服务。执行升级后将切换为本地数据服务，不再连接现有的外接数据服务。"
   log_warn "原有外接数据不会被删除；升级完成后，可将原有数据重新导入升级后的本地数据服务。"
 fi
@@ -195,42 +240,13 @@ if [ "$EXTERNAL_DATA_DETECTED" -eq 0 ]; then
 fi
 render_check "${TARGET_DIR}"
 
-OVERRIDE_FILE=$(compose_override_file "$TARGET_DIR" || true)
 [ -n "$OVERRIDE_FILE" ] && log_info "检测到自定义覆盖文件: ${OVERRIDE_FILE}（升级时将保留）"
 if [ -z "$OVERRIDE_FILE" ] && [ -f "${TARGET_DIR}/docker-compose.override.yml" ]; then
   log_warn "检测到 docker-compose.override.yml；升级备份仅识别 .yaml 后缀，建议重命名为 docker-compose.override.yaml"
 fi
 
 set -e
-stage_transition
-cp "$SCRIPT_DIR/docker-compose.yaml" "$TARGET_DIR/.env" "$STAGE/"
-cp -a "$SCRIPT_DIR/config" "$STAGE/config"
-if [ -n "$OVERRIDE_FILE" ]; then cp "$OVERRIDE_FILE" "$STAGE/"; fi
-if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
-  for key in "${DATA_PASSWORD_KEYS[@]}"; do
-    if [ -z "$(env_get "$key" "$STAGE/.env")" ]; then
-      env_set "$key" "$(random_password)" "$STAGE/.env"
-      log_info "外接切换至本地数据服务：已为 ${key} 生成随机密码"
-    fi
-  done
-fi
-env_set SWANLAB_VERSION "$TARGET_VERSION" "$STAGE/.env"
-env_set VECTOR_REPLICAS "$REPLICAS" "$STAGE/.env"
-render_vector_services "$STAGE" "$SCRIPT_DIR/docker-compose.vector.yaml.tpl"
-NEW_VECTOR_SERVICES=$(vector_services "$STAGE") || die "无法解析新版本服务列表"
-[ -n "$NEW_VECTOR_SERVICES" ] || die "新版本配置中缺少 Vector 服务"
-LOST_VECTOR=""
-for svc in $OLD_VECTOR_SERVICES; do
-  case " $(printf '%s' "$NEW_VECTOR_SERVICES" | tr '\n' ' ') " in
-    *" $svc "*) ;;
-    *) LOST_VECTOR="${LOST_VECTOR} ${svc}" ;;
-  esac
-done
-if [ -n "$LOST_VECTOR" ]; then
-  log_err "新配置中缺少以下 Vector 服务:${LOST_VECTOR}"
-  log_err "升级会覆盖 ${TARGET_DIR}/docker-compose.yaml，请将自定义服务迁移到 ${TARGET_DIR}/docker-compose.override.yaml 后重试。"
-  exit 1
-fi
+prepare_local_template "$TARGET_VERSION"
 
 if [ "$CHECK_ONLY" -eq 0 ]; then require_docker; fi
 preflight_transition "$STAGE" v2

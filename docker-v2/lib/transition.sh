@@ -76,6 +76,12 @@ drain_transition() {
   wait_vector_buffers_drained "$dir" || die "指标未排空，已中止切换"
 }
 
+# 外接部署切换到本地后，仅更新常驻业务容器，跳过数据库迁移和数据服务。
+start_versioned_apps() {
+  compose_up "$1" --pull never --no-deps swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next &&
+    wait_services_healthy "$1"
+}
+
 recover_transition() {
   local restore="$BACKUP_DIR"
   case "$phase" in
@@ -93,6 +99,10 @@ recover_transition() {
         restore="$BACKUP_DIR/recovery"
         stop_v2_apps "$dir" || return 1 ;;
     esac
+  fi
+  if [ "$mode" = app_version ]; then
+    cp "$restore/.env" "$dir/.env" && start_versioned_apps "$dir"
+    return
   fi
   apply_transition "$restore" "$dir" || return 1
   if [ "$mode" = legacy ]; then
@@ -153,6 +163,14 @@ run_transition() (
       (cd "$dir" && docker compose down) ;;
     to_legacy) stop_v2_apps "$dir" ;;
     legacy) : ;;
+    app_version)
+      drain_transition "$dir"
+      phase=switching
+      cp "$target/.env" "$dir/.env"
+      phase=starting
+      start_versioned_apps "$dir" || die "业务版本回滚失败"
+      trap - EXIT INT TERM
+      exit 0 ;;
     v2)
       drain_transition "$dir"
       phase=switching

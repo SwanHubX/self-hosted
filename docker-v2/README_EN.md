@@ -109,7 +109,7 @@ Before confirmation, the script validates the target configuration and prepares 
 | `--check` | Runs pre-upgrade checks only and does not change the deployment. This can be used in a non-interactive environment. |
 | `--version X.Y.Z` | Selects the target version, using three numeric components such as `3.7.0`. If omitted, the version in the current `.env.example` template is used. |
 | `--offline`, `-o` | Upgrades offline by skipping image pulls and checking for the required images on the host. |
-| `--rollback BACKUP_DIRECTORY` | Restore configuration and image versions from a backup. Current data is retained. Cannot be combined with `--version`. |
+| `--rollback BACKUP_DIRECTORY` | For rollbacks within docker-v2, only the application version is read from the backup. Cannot be combined with `--version`. |
 
 Common commands:
 
@@ -124,7 +124,7 @@ Common commands:
 ./upgrade.sh ./swanlab --version 3.7.0
 ./upgrade.sh ./swanlab --offline
 
-# Roll back configuration using the backup path printed by the upgrade
+# Roll back the application version using the backup path printed by the upgrade
 ./upgrade.sh ./swanlab --rollback ./swanlab/backups/pre-upgrade-<timestamp>
 ```
 
@@ -132,7 +132,7 @@ The upgrade creates a configuration backup first. Put custom Compose settings, s
 
 ### Existing docker-v2 deployments with external storage
 
-External data services are no longer supported; all data services run locally. When running `./upgrade.sh` on a deployment that uses external data services, the script warns that upgrading will no longer connect to the existing external data services and will switch to local data services. Existing external data is not deleted, and the previous connection settings are backed up to `backups/pre-upgrade-<timestamp>/.env`. After upgrading, you can import your existing data into the local data services.
+If the current docker-v2 deployment uses external data services, upgrading or rolling back switches it to local services. The script keeps the external data intact and does not import it automatically. It saves the original connection settings in `backups/pre-upgrade-<timestamp>/.env` or `backups/pre-rollback-<timestamp>/.env`. Subsequent upgrades and rollbacks keep using local services, even when you select a backup from before the switch.
 
 ### Legacy Docker upgrades and rollback
 
