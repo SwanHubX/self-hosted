@@ -1,16 +1,36 @@
-# Legacy Docker Single-Instance Deployment (Installation Closed)
+# Legacy Docker single-instance deployment (new installations discontinued)
 
 [中文](./README.md)
 
-The legacy single-instance deployment under `docker/` is no longer maintained. It no longer provides install scripts or a default deployment entrypoint. Do not use older tutorials to install new instances.
+The legacy deployment under `docker/` is no longer maintained. This directory no longer provides an installer or a default deployment entry point. Avoid using older tutorials for new installations.
 
-- **Fresh deployment**: start with [`docker-v2/install.sh`](../docker-v2/install.sh). See the [docker-v2 deployment guide](../docker-v2/README_EN.md).
-- **Existing run directory from a version before 3.7.0** (containing `.env`, `docker-compose.yaml`, and `data/`): migration stops the old services, so schedule a maintenance window first, then run this from the repository's `docker-v2` directory:
+For a new deployment, start with [`docker-v2/install.sh`](../docker-v2/install.sh) and follow the [docker-v2 deployment guide](../docker-v2/README_EN.md).
 
-  ```bash
-  ./upgrade.sh /path/to/old-swanlab
-  ```
+The remaining files support detection, migration, and compatibility with existing installations.
 
-  When `upgrade.sh` detects a legacy deployment, it asks for manual confirmation and migrates it in place to the docker-v2 version in this checkout. A production upgrade must run in an interactive terminal, and confirmation cannot be bypassed in a non-interactive run. Before upgrading, review the legacy-version notes in [Upgrade and rollback](../docker-v2/README_EN.md#upgrade-and-rollback).
+## Upgrade from a version earlier than 3.7.0
 
-The legacy files retained here exist only for detection, migration, and compatibility with existing installations. They are not a deployment entrypoint.
+Upgrading to 3.7.0 or later temporarily stops the existing services. Schedule a maintenance window before you begin.
+
+If you use a Compose override file, back it up, move it out of the run directory, and verify that the base configuration works before upgrading or rolling back. Reapply your custom settings afterward as needed.
+
+Run all commands below from the repository's `docker-v2` directory. Replace `/path/to/old-swanlab` with the existing run directory containing `.env`, `docker-compose.yaml`, and `data/`.
+
+```bash
+./upgrade.sh /path/to/old-swanlab
+```
+
+The script upgrades the deployment in place to the version specified in your checkout. You must confirm the upgrade in an interactive terminal. Save the backup path printed by the script in case you need to roll back.
+
+## Roll back to a legacy version
+
+Pause experiment uploads before rolling back. Use the backup created in the same run directory when you first upgraded to 3.7.0 or later. You cannot downgrade directly with `--version`.
+
+```bash
+# Replace TIMESTAMP with the timestamp from the backup directory name
+./upgrade.sh /path/to/old-swanlab --rollback /path/to/old-swanlab/backups/pre-migrate-TIMESTAMP
+```
+
+**The backup contains only configuration files. A rollback preserves current experiments, metrics, and files but cannot recover deleted data.** The script stops the rollback if it cannot confirm that all buffered metrics have been written.
+
+Check the access port after rolling back. The older version may fail to display some charts and metrics created in the newer version. The corresponding groups may also fail to load.
