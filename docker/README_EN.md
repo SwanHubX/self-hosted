@@ -1,114 +1,36 @@
-## Deployment via Docker
+# Legacy Docker single-instance deployment (new installations discontinued)
 
 [中文](./README.md)
 
-> Make sure [Docker](https://docs.docker.com/engine/install/) is installed on your server. If not, see the [Docker installation guide](https://docs.docker.com/engine/install/) or use [`scripts/install-docker.sh`](../scripts/install-docker.sh).
-> If the Docker Compose plugin is missing, see the [Docker Compose documentation](https://github.com/docker/compose/) or use [`scripts/install-docker-compose.sh`](../scripts/install-docker-compose.sh).
+The legacy deployment under `docker/` is no longer maintained. This directory no longer provides an installer or a default deployment entry point. Avoid using older tutorials for new installations.
 
-### Online Deployment
+For a new deployment, start with [`docker-v2/install.sh`](../docker-v2/install.sh) and follow the [docker-v2 deployment guide](../docker-v2/README_EN.md).
 
-If the server has internet access, run `./install-dockerhub.sh` to deploy. When installation finishes, you will see the **SwanLab** banner below.
+The remaining files support detection, migration, and compatibility with existing installations.
 
-```bash
-$ ./install-dockerhub.sh
+## Upgrade from a version earlier than 3.7.0
 
-...
-   _____                    _           _
-  / ____|                  | |         | |
- | (_____      ____ _ _ __ | |     __ _| |__
-  \___ \ \ /\ / / _` | '_ \| |    / _` | '_ \
-  ____) \ V  V / (_| | | | | |___| (_| | |_) |
- |_____/ \_/\_/ \__,_|_| |_|______\__,_|_.__/
+Upgrading to 3.7.0 or later temporarily stops the existing services. Schedule a maintenance window before you begin.
 
- Self-Hosted Docker v2.4 - @SwanLab
+If you use a Compose override file, back it up, move it out of the run directory, and verify that the base configuration works before upgrading or rolling back. Reapply your custom settings afterward as needed.
 
-🎉 Wow, the installation is complete. Everything is perfect.
-🥰 Congratulations, self-hosted SwanLab can be accessed using {IP}:8000
-```
-
-> On Windows, run `install-nowsl.sh` after installing Docker Desktop.
-
-### Intranet Deployment
-
-1. **Pull the images on a host with internet access:** Run `scripts/pull-images.sh --save`. The script creates `swanlab_images.tar` in the working directory, containing all required images. Make sure Docker is installed and running on that host.
-2. **Copy the archive to the target host:** Upload `swanlab_images.tar` to the target host, for example with `scp` or `sftp`.
-3. **Load the images on the target host:** Run `docker load -i swanlab_images.tar`, then `docker images` to verify that all images from the archive are present.
-4. **Install SwanLab:** Run `./install.sh` and follow the same steps as an online installation.
-
-#### Private Registry (Optional)
-
-If your intranet uses a private Harbor registry instead of `docker load`:
-
-1. On a host with internet access, pull every image listed in [scripts/pull-images.sh](../scripts/pull-images.sh) and push it to your internal Harbor. Keep the `self-hosted/...` repository suffix unchanged, including the two-level paths `minio/minio` and `minio/mc`:
-
-   ```bash
-   HARBOR="harbor.example.com/swanlab"   # replace with your registry
-   docker login "${HARBOR%%/*}"          # login first if the registry is private
-   for image in $(grep -oE '"repo\.swanlab\.cn/[^"]+"' scripts/pull-images.sh | tr -d '"'); do
-     target="${HARBOR}/${image#*/}"      # repo.swanlab.cn/self-hosted/xxx -> ${HARBOR}/self-hosted/xxx
-     docker pull "$image" && docker tag "$image" "$target" && docker push "$target"
-   done
-   ```
-
-2. On the target host, replace the image prefix `repo.swanlab.cn` in `swanlab/docker-compose.yaml` with `harbor.example.com/swanlab`.
-3. **Upgrade order:** After each release, push the new images to your registry using the steps above before running `./upgrade.sh`. `upgrade.sh` never rewrites custom Harbor domains, so keep the compose image prefix consistent with your Harbor path.
-
-### Port Configuration
-
-To access experiments remotely, open the following port:
-
-| Port | Configurable | Description                                                                      |
-| ---- | ------------ | -------------------------------------------------------------------------------- |
-| 8000 | Yes          | Gateway port for external requests. For public deployments, consider using `80`. |
-
-### Configuration Options
-
-The installer prompts for two settings:
-
-1. Data directory (default: `./data`). Use a fixed path for long-term storage, such as `/data`.
-2. Service port (default: `8000`). On a public server, you can use `80`.
-
-For non-interactive installs, the script accepts three options:
-
-- `-d`: Data directory
-- `-p`: Service port
-- `-s`: Skip prompts. Required for non-interactive installs.
-
-For example, to specify the storage path as `/data` and expose port `80`:
+Run all commands below from the repository's `docker-v2` directory. Replace `/path/to/old-swanlab` with the existing run directory containing `.env`, `docker-compose.yaml`, and `data/`.
 
 ```bash
-$ ./install.sh -d /data -p 80 -s
+./upgrade.sh /path/to/old-swanlab
 ```
 
-### What the Installer Creates
+The script upgrades the deployment in place to the version specified in your checkout. You must confirm the upgrade in an interactive terminal. Save the backup path printed by the script in case you need to roll back.
 
-The installer creates a `swanlab/` directory containing:
+## Roll back to a legacy version
 
-- `docker-compose.yaml`: Docker Compose configuration
-- `.env`: environment file with the initial database password
-
-Run `docker compose ps -a` in that directory to check container status:
+Pause experiment uploads before rolling back. Use the backup created in the same run directory when you first upgraded to 3.7.0 or later. You cannot downgrade directly with `--version`.
 
 ```bash
-$ docker compose ps -a                                                                                                                                                                (base)
-NAME                 IMAGE                                                                   COMMAND                  SERVICE          CREATED          STATUS                    PORTS
-swanlab-clickhouse   repo.swanlab.cn/self-hosted/clickhouse-server:24.3                      "/entrypoint.sh"         clickhouse       22 minutes ago   Up 22 minutes (healthy)   8123/tcp, 9000/tcp, 9009/tcp
-swanlab-cloud        repo.swanlab.cn/self-hosted/swanlab-cloud:v1                     "/docker-entrypoint.…"   swanlab-cloud    22 minutes ago   Up 21 minutes             80/tcp
-swanlab-fluentbit    repo.swanlab.cn/self-hosted/fluent-bit:3.1                       "/fluent-bit/bin/flu…"   fluent-bit       22 minutes ago   Up 22 minutes             2020/tcp
-swanlab-house        repo.swanlab.cn/self-hosted/swanlab-house:v1                     "./app"                  swanlab-house    22 minutes ago   Up 21 minutes (healthy)   3000/tcp
-swanlab-logrotate    repo.swanlab.cn/self-hosted/logrotate:1.0                         "/sbin/tini -- /usr/…"   logrotate        22 minutes ago   Up 22 minutes
-swanlab-minio        repo.swanlab.cn/self-hosted/minio/minio:RELEASE.2025-02-28T09-55-16Z   "/usr/bin/docker-ent…"   minio            22 minutes ago   Up 22 minutes (healthy)   9000/tcp
-swanlab-next         repo.swanlab.cn/self-hosted/swanlab-next:v1                      "docker-entrypoint.s…"   swanlab-next     22 minutes ago   Up 21 minutes             3000/tcp
-swanlab-postgres     repo.swanlab.cn/self-hosted/postgres:16.1                        "docker-entrypoint.s…"   postgres         22 minutes ago   Up 22 minutes (healthy)   5432/tcp
-swanlab-redis        repo.swanlab.cn/self-hosted/redis-stack:7.2.0-v15         "/entrypoint.sh"         redis            22 minutes ago   Up 22 minutes (healthy)   6379/tcp
-swanlab-server       repo.swanlab.cn/self-hosted/swanlab-server:v1                    "docker-entrypoint.s…"   swanlab-server   22 minutes ago   Up 21 minutes (healthy)   3000/tcp
-swanlab-traefik      repo.swanlab.cn/self-hosted/traefik:v3.1                         "/entrypoint.sh trae…"   traefik          22 minutes ago   Up 22 minutes (healthy)   0.0.0.0:8000->80/tcp, [::]:8000->80/tcp
+# Replace TIMESTAMP with the timestamp from the backup directory name
+./upgrade.sh /path/to/old-swanlab --rollback /path/to/old-swanlab/backups/pre-migrate-TIMESTAMP
 ```
 
-View container logs with `docker compose logs <container_name>`.
+**The backup contains only configuration files. A rollback preserves current experiments, metrics, and files but cannot recover deleted data.** The script stops the rollback if it cannot confirm that all buffered metrics have been written.
 
-### Upgrade
-
-Run `./upgrade.sh` to upgrade.
-
-> The upgrade automatically migrates legacy registry layouts (Tencent CCR / early ACR naming) to `repo.swanlab.cn`. The first upgrade after migration re-pulls all images; old ones can be cleaned up with `docker image prune`. For intranet deployments or private Harbor registries, push the images first (see [Intranet Deployment](#intranet-deployment)). Compose files that reference a custom Harbor domain are never rewritten automatically.
+Check the access port after rolling back. The older version may fail to display some charts and metrics created in the newer version. The corresponding groups may also fail to load.

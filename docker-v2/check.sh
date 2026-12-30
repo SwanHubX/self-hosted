@@ -1,18 +1,36 @@
 #!/bin/bash
 # SwanLab Self-Hosted（docker-v2）状态检查脚本
 #
-# 用法: ./check.sh [运行目录(默认 ./swanlab)]
+# 用法: ./check.sh [运行目录]
+# 未传运行目录时，依次检查 docker-v2/swanlab 和 docker/swanlab（存在才检查）。
 #
 # 只读检查：环境版本、文件完整性、配置校验、项目冲突、Vector 实例、容器状态与磁盘空间
 # 退出码: 0 = 通过（允许有警告）；1 = 存在异常；2 = 运行目录不存在
 set -o pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd "${SCRIPT_DIR}/.." && pwd)
 # shellcheck source=lib/common.sh
-source "${SCRIPT_DIR}/lib/common.sh"
+source "${SCRIPT_DIR}/lib/common.sh" || exit 1
 
-TARGET_DIR="swanlab"
-[ $# -gt 0 ] && TARGET_DIR="$1"
+if [ $# -eq 0 ]; then
+  CHECK_DIRS=()
+  for candidate in "${REPO_ROOT}/docker-v2/swanlab" "${REPO_ROOT}/docker/swanlab"; do
+    [ -d "$candidate" ] || continue
+    CHECK_DIRS+=("$candidate")
+  done
+  if [ "${#CHECK_DIRS[@]}" -eq 0 ]; then
+    log_err "未找到运行目录，请传入运行目录，或准备 docker-v2/swanlab、docker/swanlab"
+    exit 2
+  fi
+  overall_status=0
+  for candidate in "${CHECK_DIRS[@]}"; do
+    "${BASH_SOURCE[0]}" "$candidate" || overall_status=1
+  done
+  exit "$overall_status"
+fi
+
+TARGET_DIR="$1"
 
 echo "${bold}===== SwanLab Self-Hosted（docker-v2）状态检查 =====${reset}"
 echo "目标目录: ${TARGET_DIR}"

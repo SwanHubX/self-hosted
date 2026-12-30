@@ -20,12 +20,53 @@ log_warn() { echo "⚠️  ${yellow}$*${reset}"; }
 log_err()  { echo "❌ ${red}$*${reset}" >&2; }
 die()      { log_err "$@"; exit 1; }
 
+# ---------------- 语言 ----------------
+# 默认保持中文，避免未接入语言选择的脚本出现中英混排；install.sh 会主动调用检测函数。
+SWANLAB_SCRIPT_LANG=zh
+
+# swanlab_msg <中文> <English>：返回当前脚本语言对应的文案
+swanlab_msg() {
+  if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+    printf '%s' "$2"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# 按 gettext 的区域设置优先级选择语言。中性的 C.UTF-8 在 macOS 上回退到系统区域设置。
+detect_script_language() {
+  local locale="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+  locale="${locale%%@*}"
+  case "$locale" in
+    zh|zh_*|zh-*) SWANLAB_SCRIPT_LANG=zh ;;
+    C.UTF-8|C.utf8|POSIX.UTF-8|POSIX.utf8)
+      local system_locale=""
+      if command -v defaults >/dev/null 2>&1; then
+        system_locale=$(defaults read -g AppleLocale 2>/dev/null || true)
+      fi
+      system_locale="${system_locale%%.*}"
+      system_locale="${system_locale%%@*}"
+      case "$system_locale" in
+        zh|zh_*|zh-*) SWANLAB_SCRIPT_LANG=zh ;;
+        *)            SWANLAB_SCRIPT_LANG=en ;;
+      esac
+      ;;
+    *)            SWANLAB_SCRIPT_LANG=en ;;
+  esac
+}
+
+# 部署形态与存量数据识别
+# shellcheck source=deployment.sh
+source "$(dirname "${BASH_SOURCE[0]}")/deployment.sh"
+
 # ---------------- 环境检查 ----------------
 
 # Vector 每个实例有 4 个 ClickHouse sink（默认单 sink 10GiB，共 40GiB），另留 10GiB 运行余量
 VECTOR_DISK_PER_INSTANCE_GIB=40
 VECTOR_DISK_MIN_FREE_GIB=10
 VECTOR_BUFFER_DEFAULT_BYTES=10737418240
+# Vector 0.61 的磁盘缓冲最少容纳 2 个 128 MiB 数据文件及 32 字节 ledger
+VECTOR_BUFFER_MIN_BYTES=268435488
 
 # 计算单个 Vector 实例的磁盘缓冲需求（GiB，按 VECTOR_BUFFER_MAX_SIZE × 4 向上取整）
 vector_disk_per_instance_gib() {
@@ -48,32 +89,32 @@ vector_disk_recommended() {
 # 检查 Docker 是否安装且运行
 require_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    die "未检测到 Docker，请先安装 Docker"
+    die "$(swanlab_msg "未检测到 Docker，请先安装 Docker" "Docker not found. Please install Docker first.")"
   fi
   if docker info >/dev/null 2>&1; then
-    log_ok "Docker 服务运行中"
+    log_ok "$(swanlab_msg "Docker 服务运行中" "Docker service is running")"
     return 0
   fi
-  log_warn "Docker 服务未运行"
+  log_warn "$(swanlab_msg "Docker 服务未运行" "Docker service is not running")"
   if [ "$(uname -s)" = "Linux" ]; then
-    read -r -p "😁 是否现在启动 Docker? (y/n): " START_DOCKER
+    read -r -p "$(swanlab_msg "😁 是否现在启动 Docker? (y/n): " "😁 Start Docker now? (y/n): ")" START_DOCKER
     if [[ "$START_DOCKER" =~ ^[Yy]$ ]]; then
-      systemctl start docker || die "启动 Docker 失败（可能需要 sudo）"
+      systemctl start docker || die "$(swanlab_msg "启动 Docker 失败（可能需要 sudo）" "Failed to start Docker (sudo may be required)")"
       local i
       for i in 1 2 3 4 5 6 7 8 9 10; do
         systemctl is-active --quiet docker && break
         sleep 1
       done
       if systemctl is-active --quiet docker; then
-        log_ok "Docker 已启动"
+        log_ok "$(swanlab_msg "Docker 已启动" "Docker has started")"
       else
-        die "Docker 启动失败"
+        die "$(swanlab_msg "Docker 启动失败" "Failed to start Docker")"
       fi
     else
-      die "Docker 未运行，操作已取消"
+      die "$(swanlab_msg "Docker 未运行，操作已取消" "Docker is not running. Installation cancelled.")"
     fi
   else
-    die "请先启动 Docker Desktop 后重试"
+    die "$(swanlab_msg "请先启动 Docker Desktop 后重试" "Please start Docker Desktop and try again.")"
   fi
 }
 
@@ -91,9 +132,16 @@ require_compose_v5() {
   local ver
   ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | cut -d- -f1)
   if ! compose_version_ok; then
+    if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+      die "docker compose >= v5.0 is required (current: ${ver:-unavailable})"
+    fi
     die "需要 docker compose >= v5.0（当前: ${ver:-不可用}）"
   fi
-  log_ok "docker compose 版本满足要求（${ver}）"
+  if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+    log_ok "docker compose version meets the requirement (${ver})"
+  else
+    log_ok "docker compose 版本满足要求（${ver}）"
+  fi
 }
 
 # 自动探测 Docker socket 路径
@@ -115,7 +163,11 @@ resolve_docker_socket_path() {
   fi
 
   if [ ! -S "$DOCKER_SOCKET_PATH" ]; then
-    log_warn "未找到 Docker socket（${DOCKER_SOCKET_PATH}），网关可能无法发现服务容器"
+    if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+      log_warn "Docker socket not found (${DOCKER_SOCKET_PATH}); the gateway may not be able to discover service containers"
+    else
+      log_warn "未找到 Docker socket（${DOCKER_SOCKET_PATH}），网关可能无法发现服务容器"
+    fi
   else
     log_ok "Docker socket: ${DOCKER_SOCKET_PATH}"
   fi
@@ -159,9 +211,15 @@ foreign_project_container() {
 # 检查是否已有同名项目在其他目录运行，避免端口和容器冲突
 require_project_name_free() {
   if foreign_project_container "$1"; then
-    log_err "检测到已有部署正在使用项目名 swanlab：容器 ${FOREIGN_CONTAINER}（目录: ${FOREIGN_WD}）"
-    log_err "同一台机器不能并行运行两套 swanlab 部署，否则会导致端口和容器冲突。"
-    log_err "如需从旧版迁移请使用 ./migrate.sh <旧目录>；或先在旧目录执行 docker compose down 后重试。"
+    if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+      log_err "An existing deployment is already using the project name swanlab: container ${FOREIGN_CONTAINER} (directory: ${FOREIGN_WD})"
+      log_err "Two swanlab deployments cannot run side by side on the same machine because they will conflict over ports and containers."
+      log_err "To migrate an older deployment, explicitly run ./upgrade.sh <old-directory> during a maintenance window. Alternatively, run docker compose down in the old directory and try again."
+    else
+      log_err "检测到已有部署正在使用项目名 swanlab：容器 ${FOREIGN_CONTAINER}（目录: ${FOREIGN_WD}）"
+      log_err "同一台机器不能并行运行两套 swanlab 部署，否则会导致端口和容器冲突。"
+      log_err "如需从旧版迁移请在维护窗口明确执行 ./upgrade.sh <旧目录>；或先在旧目录执行 docker compose down 后重试。"
+    fi
     exit 1
   fi
   return 0
@@ -180,128 +238,124 @@ env_get() {
   ' "$2" 2>/dev/null
 }
 
-# 环境变量校验：检查配置项完整性与数据源模式一致性
-# S3 桶名：3-63 位，小写字母/数字/./-，首尾为字母或数字，不能含连续点
-is_valid_s3_bucket() {
-  local name="$1"
-  [[ "$name" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] && [[ "$name" != *".."* ]]
+is_valid_port() {
+  local port="$1"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ]
 }
 
-validate_s3_bucket() {
-  local name="$1" label="${2:-S3 桶名}"
-  is_valid_s3_bucket "$name" \
-    || die "${label}不合法: ${name}（3-63 位，仅小写字母/数字/./-，首尾为字母或数字，不能含连续点）"
+# 主机名或 IP；带端口的 URL authority 使用 is_valid_host_port
+is_valid_host() {
+  local host="$1" inner
+  [ -n "$host" ] || return 1
+  case "$host" in
+    \[*\])
+      inner=${host#[}; inner=${inner%]}
+      [[ "$inner" =~ ^[0-9A-Fa-f:.]+$ ]]
+      ;;
+    *)
+      [[ ! "$host" =~ [[:space:]/?#@:] ]]
+      ;;
+  esac
 }
 
-# profile 列表（逗号分隔）是否包含指定项
-profile_enabled() {
-  local list="$1" name="$2"
-  case ",${list}," in *",${name},"*) return 0 ;; esac
-  return 1
+is_valid_host_port() {
+  local hostport="$1" host port
+  case "$hostport" in
+    \[*\]:*)
+      host=${hostport#[}; host=${host%%]*}
+      port=${hostport##*\]:}
+      [ -n "$host" ] && is_valid_port "$port"
+      ;;
+    \[*\])
+      host=${hostport#[}; host=${host%]}
+      [[ "$host" =~ ^[0-9A-Fa-f:.]+$ ]]
+      ;;
+    *:*)
+      host=${hostport%:*}
+      port=${hostport##*:}
+      is_valid_host "$host" && is_valid_port "$port"
+      ;;
+    *)
+      is_valid_host "$hostport"
+      ;;
+  esac
+}
+
+is_valid_public_url() {
+  local url="$1" rest authority hostport
+  [[ "$url" =~ [[:space:]] ]] && return 1
+  [[ "$url" == http://* || "$url" == https://* ]] || return 1
+  rest=${url#*://}
+  authority=${rest%%[/?#]*}
+  hostport=${authority##*@}
+  [ -n "$hostport" ] && is_valid_host_port "$hostport"
 }
 
 validate_env() {
   local envfile="$1"
-  [ -f "$envfile" ] || die ".env 不存在: ${envfile}"
+  if [ ! -f "$envfile" ]; then
+    if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+      die ".env not found: ${envfile}"
+    fi
+    die ".env 不存在: ${envfile}"
+  fi
 
-  local profiles
-  profiles=$(env_get COMPOSE_PROFILES "$envfile")
-
-  local errors=0 v
+  local errors=0 v key
 
   # 检查版本号
-  [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "SWANLAB_VERSION 不能为空，请参考 .env.example 填写"; errors=$((errors + 1)); }
+  [ -z "$(env_get SWANLAB_VERSION "$envfile")" ] && { log_err "$(swanlab_msg "SWANLAB_VERSION 不能为空，请参考 .env.example 填写" "SWANLAB_VERSION cannot be empty. See .env.example for details.")"; errors=$((errors + 1)); }
+
+  v=$(env_get EXPOSE_PORT "$envfile")
+  if ! is_valid_port "$v"; then
+    log_err "$(swanlab_msg "EXPOSE_PORT 必须为 1 到 65535 的端口号（当前: '${v}'）" "EXPOSE_PORT must be a port number from 1 to 65535 (current: '${v}')")"
+    errors=$((errors + 1))
+  fi
+
+  v=$(env_get PUBLIC_HOST "$envfile")
+  if [ -n "$v" ] && ! is_valid_public_url "$v"; then
+    log_err "$(swanlab_msg "PUBLIC_HOST 必须是以 http:// 或 https:// 开头的有效地址" "PUBLIC_HOST must be a valid URL starting with http:// or https://")"
+    errors=$((errors + 1))
+  fi
 
   # Vector 实例数（默认为 1）
   v=$(env_get VECTOR_REPLICAS "$envfile")
   if [ -n "$v" ]; then
     case "$v" in
-      *[!0-9]*) log_err "VECTOR_REPLICAS 必须为整数（当前: '${v}'）"; errors=$((errors + 1)) ;;
-      *) [ "$v" -ge 1 ] || { log_err "VECTOR_REPLICAS 至少为 1（当前: ${v}）"; errors=$((errors + 1)); } ;;
+      *[!0-9]*) log_err "$(swanlab_msg "VECTOR_REPLICAS 必须为整数（当前: '${v}'）" "VECTOR_REPLICAS must be an integer (current: '${v}')")"; errors=$((errors + 1)) ;;
+      *) [ "$v" -ge 1 ] || { log_err "$(swanlab_msg "VECTOR_REPLICAS 至少为 1（当前: ${v}）" "VECTOR_REPLICAS must be at least 1 (current: ${v})")"; errors=$((errors + 1)); } ;;
     esac
   fi
 
   # Vector 单个 sink 的磁盘缓冲上限（字节，缺省 10 GiB）
   v=$(env_get VECTOR_BUFFER_MAX_SIZE "$envfile")
-  if [ -n "$v" ] && [[ ! "$v" =~ ^[1-9][0-9]*$ ]]; then
-    log_err "VECTOR_BUFFER_MAX_SIZE 必须为正整数，单位为字节（当前: '${v}'）"
-    errors=$((errors + 1))
-  fi
-
-  v=$(env_get DATABASE_URL "$envfile")
-  if profile_enabled "$profiles" postgres; then
-    [ -n "$v" ] && log_warn "PostgreSQL 为本机部署，但同时填写了 DATABASE_URL（将连接外部实例，本机容器不会被使用）"
-    [ -z "$(env_get POSTGRES_PASSWORD "$envfile")" ] && { log_err "本机 PostgreSQL 需要设置 POSTGRES_PASSWORD"; errors=$((errors + 1)); }
-  else
-    [ -z "$v" ] && { log_err "外接 PostgreSQL 时 DATABASE_URL 不能为空（或将 postgres 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
-  fi
-
-  v=$(env_get REDIS_URL "$envfile")
-  if profile_enabled "$profiles" redis; then
-    [ -n "$v" ] && log_warn "Redis 为本机部署，但同时填写了 REDIS_URL（将连接外部实例，本机容器不会被使用）"
-  else
-    [ -z "$v" ] && { log_err "外接 Redis 时 REDIS_URL 不能为空（或将 redis 加回 COMPOSE_PROFILES）"; errors=$((errors + 1)); }
-  fi
-
-  v=$(env_get CLICKHOUSE_HOST "$envfile")
-  if profile_enabled "$profiles" clickhouse; then
-    [ -n "$v" ] && log_warn "ClickHouse 为本机部署，但同时填写了 CLICKHOUSE_HOST（将连接外部实例，本机容器不会被使用）"
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "本机 ClickHouse 需要设置 CLICKHOUSE_PASSWORD"; errors=$((errors + 1)); }
-  else
-    if [ -z "$v" ]; then
-      log_err "外接 ClickHouse 时 CLICKHOUSE_HOST 不能为空（或将 clickhouse 加回 COMPOSE_PROFILES）"
+  if [ -n "$v" ]; then
+    if [[ ! "$v" =~ ^[0-9]+$ ]]; then
+      log_err "$(swanlab_msg "VECTOR_BUFFER_MAX_SIZE 必须为整数，单位为字节（当前: '${v}'）" "VECTOR_BUFFER_MAX_SIZE must be an integer in bytes (current: '${v}')")"
+      errors=$((errors + 1))
+    elif ! awk -v size="$v" -v min="$VECTOR_BUFFER_MIN_BYTES" 'BEGIN { exit !(size >= min) }'; then
+      log_err "$(swanlab_msg "VECTOR_BUFFER_MAX_SIZE 不得小于 ${VECTOR_BUFFER_MIN_BYTES} 字节（256 MiB + 32 字节，当前: '${v}'）" "VECTOR_BUFFER_MAX_SIZE must be at least ${VECTOR_BUFFER_MIN_BYTES} bytes (256 MiB + 32 bytes; current: '${v}')")"
       errors=$((errors + 1))
     fi
-    [ -z "$(env_get CLICKHOUSE_PASSWORD "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_PASSWORD 不能为空"; errors=$((errors + 1)); }
-    [ -z "$(env_get CLICKHOUSE_USER "$envfile")" ] && { log_err "外接 ClickHouse 时 CLICKHOUSE_USER 不能为空"; errors=$((errors + 1)); }
   fi
 
-  local sst missing
-  sst=$(env_get SS_STORAGE_TYPE "$envfile")
-  case "$sst" in
-    local)
-      profile_enabled "$profiles" minio || { log_err "SS_STORAGE_TYPE=local 需要 COMPOSE_PROFILES 包含 minio"; errors=$((errors + 1)); }
-      [ -z "$(env_get MINIO_ROOT_PASSWORD "$envfile")" ] && { log_err "本机 MinIO 需要设置 MINIO_ROOT_PASSWORD"; errors=$((errors + 1)); }
-      ;;
-    remote)
-      profile_enabled "$profiles" minio && { log_err "SS_STORAGE_TYPE=remote 时请从 COMPOSE_PROFILES 移除 minio"; errors=$((errors + 1)); }
-      # 校验外接 S3 必需参数
-      missing=""
-      [ -z "$(env_get S3_PUBLIC_ENDPOINT "$envfile")" ] && missing="${missing} S3_PUBLIC_ENDPOINT"
-      [ -z "$(env_get S3_PRIVATE_ENDPOINT "$envfile")" ] && missing="${missing} S3_PRIVATE_ENDPOINT"
-      [ -z "$(env_get S3_PUBLIC_REGION "$envfile")" ] && missing="${missing} S3_PUBLIC_REGION"
-      [ -z "$(env_get S3_PRIVATE_REGION "$envfile")" ] && missing="${missing} S3_PRIVATE_REGION"
-      [ -z "$(env_get S3_PUBLIC_DOMAIN "$envfile")" ] && missing="${missing} S3_PUBLIC_DOMAIN"
-      [ -z "$(env_get S3_ACCESS_KEY "$envfile")" ] && missing="${missing} S3_ACCESS_KEY"
-      [ -z "$(env_get S3_SECRET_KEY "$envfile")" ] && missing="${missing} S3_SECRET_KEY"
-      [ -n "$missing" ] && { log_err "外接对象存储缺少必要配置:${missing}（存储桶需提前创建）"; errors=$((errors + 1)); }
-      local b
-      for b in "$(env_get S3_PUBLIC_BUCKET "$envfile")" "$(env_get S3_PRIVATE_BUCKET "$envfile")"; do
-        is_valid_s3_bucket "$b" || { log_err "S3 桶名不合法: ${b:-<空>}"; errors=$((errors + 1)); }
-      done
-      # 提示可能的默认配置残留
-      if [ "$(env_get S3_PUBLIC_PORT "$envfile")" = "9000" ] && [ "$(env_get S3_PUBLIC_USE_SSL "$envfile")" = "false" ]; then
-        log_warn "外接 S3 端口为 9000 且未启用 SSL，请确认与外部存储配置一致"
-      fi
-      if [ "$(env_get S3_PUBLIC_PATH_STYLE "$envfile")" = "true" ] && [ "$(env_get S3_PRIVATE_PATH_STYLE "$envfile")" = "true" ]; then
-        log_warn "外接 S3 已启用 path-style 模式，请确认与外部存储配置一致"
-      fi
-      ;;
-    *)
-      log_err "SS_STORAGE_TYPE 必须为 local 或 remote（当前: '${sst}'）"
+  for key in "${DATA_PASSWORD_KEYS[@]}"; do
+    if [ -z "$(env_get "$key" "$envfile")" ]; then
+      log_err "$(swanlab_msg "$key 不能为空" "$key cannot be empty")"
       errors=$((errors + 1))
-      ;;
-  esac
-
+    fi
+  done
   [ "$errors" -eq 0 ] || return 1
-  log_ok "配置校验通过（本机服务: ${profiles:-无}，对象存储: ${sst}）"
+  log_ok "$(swanlab_msg "配置校验通过" "Configuration validated")"
 }
 
 # 更新或追加环境变量：就地替换（保留原位置），同键重复行只保留一条
 env_set() {
   local key="$1" value="$2" file="$3" tmp
-  [ -f "$file" ] || die ".env 不存在: ${file}"
-  tmp=$(mktemp "${file}.tmp.XXXXXX") || die "mktemp 失败"
+  if [ ! -f "$file" ]; then
+    if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then die ".env not found: ${file}"; fi
+    die ".env 不存在: ${file}"
+  fi
+  tmp=$(mktemp "${file}.tmp.XXXXXX") || die "$(swanlab_msg "mktemp 失败" "mktemp failed")"
   if ! ENV_KEY="$key" ENV_VALUE="$value" awk '
     BEGIN { pre = ENVIRON["ENV_KEY"] "="; v = ENVIRON["ENV_VALUE"]; n = length(pre) }
     { sub(/\r$/, "") }
@@ -310,9 +364,9 @@ env_set() {
     END { if (!done) print pre v }
   ' "$file" > "$tmp"; then
     rm -f "$tmp"
-    die "写入 ${file} 失败"
+    die "$(swanlab_msg "写入 ${file} 失败" "Failed to write ${file}")"
   fi
-  cat "$tmp" > "$file" || { rm -f "$tmp"; die "写入 ${file} 失败"; }
+  cat "$tmp" > "$file" || { rm -f "$tmp"; die "$(swanlab_msg "写入 ${file} 失败" "Failed to write ${file}")"; }
   rm -f "$tmp"
 }
 
@@ -330,7 +384,7 @@ env_fill_missing() {
   local base="$1" file="$2" tmp
   [ -f "$base" ] || return 0
   [ -f "$file" ] || return 0
-  tmp=$(mktemp "${file}.tmp.XXXXXX") || die "mktemp 失败"
+  tmp=$(mktemp "${file}.tmp.XXXXXX") || die "$(swanlab_msg "mktemp 失败" "mktemp failed")"
   if ! awk '
     { sub(/\r$/, "") }
     FILENAME == ARGV[1] {
@@ -343,19 +397,10 @@ env_fill_missing() {
     /^[^=]+=/ { k = $0; sub(/=.*/, "", k); if (!(k in have)) print }
   ' "$file" "$base" > "$tmp"; then
     rm -f "$tmp"
-    die "读取模板 ${base} 失败"
+    die "$(swanlab_msg "读取模板 ${base} 失败" "Failed to read template ${base}")"
   fi
-  cat "$tmp" > "$file" || { rm -f "$tmp"; die "写入 ${file} 失败"; }
+  cat "$tmp" > "$file" || { rm -f "$tmp"; die "$(swanlab_msg "写入 ${file} 失败" "Failed to write ${file}")"; }
   rm -f "$tmp"
-}
-
-# profile 列表维护（COMPOSE_PROFILES 逗号串）
-profile_add() {  # <profiles> <name>
-  case ",$1," in *",$2,"*) echo "$1" ;; *) echo "${1:+$1,}$2" ;; esac
-}
-
-profile_remove() {  # <profiles> <name>
-  echo "$1" | tr ',' '\n' | grep -vx -- "$2" | paste -sd, -
 }
 
 # 检查磁盘剩余空间
@@ -367,30 +412,31 @@ check_disk_space() {
   # -P：POSIX 单行输出
   avail_kb=$(df -kP "$p" 2>/dev/null | awk 'NR==2{print $4}')
   if [ -z "$avail_kb" ]; then
-    log_warn "无法检测磁盘剩余空间（df 无输出），跳过检查"
+    log_warn "$(swanlab_msg "无法检测磁盘剩余空间（df 无输出），跳过检查" "Unable to determine available disk space (df returned no output); skipping check")"
     return 0
   fi
   avail_gib=$((avail_kb / 1024 / 1024))
   if [ "$avail_gib" -ge "$min_gib" ]; then
-    log_ok "磁盘剩余空间: ${avail_gib}GiB（建议 ≥ ${min_gib}GiB）"
+    log_ok "$(swanlab_msg "磁盘剩余空间: ${avail_gib}GiB（建议 ≥ ${min_gib}GiB）" "Available disk space: ${avail_gib}GiB (recommended: >= ${min_gib}GiB)")"
     return 0
   fi
-  local reason="每个 Vector 实例约需 ${per_gib}GiB 缓冲空间，另需预留运行与数据增长空间"
+  local reason
+  reason=$(swanlab_msg "每个 Vector 实例约需 ${per_gib}GiB 缓冲空间，另需预留运行与数据增长空间" "Each Vector instance needs about ${per_gib}GiB of buffer space, plus room for runtime and data growth")
   case "$mode" in
     strict)
-      die "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}），请更换数据路径或清理磁盘后重试"
+      die "$(swanlab_msg "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}），请更换数据路径或清理磁盘后重试" "Available disk space is ${avail_gib}GiB, below the recommended ${min_gib}GiB (${reason}). Choose another data path or free some disk space and try again.")"
       ;;
     confirm)
-      log_warn "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）"
+      log_warn "$(swanlab_msg "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）" "Available disk space is ${avail_gib}GiB, below the recommended ${min_gib}GiB (${reason})")"
       if [ -t 0 ]; then
-        read -r -p "   仍要继续? (y/N): " ANS_DISK
-        [[ "$ANS_DISK" =~ ^[Yy]$ ]] || die "已取消，可指定其他数据路径后重试"
+        read -r -p "$(swanlab_msg "   仍要继续? (y/N): " "   Continue anyway? (y/N): ")" ANS_DISK
+        [[ "$ANS_DISK" =~ ^[Yy]$ ]] || die "$(swanlab_msg "已取消，可指定其他数据路径后重试" "Cancelled. You can specify another data path and try again.")"
       else
-        log_warn "非交互环境，继续执行"
+        log_warn "$(swanlab_msg "非交互环境，继续执行" "Non-interactive environment; continuing")"
       fi
       ;;
     warn)
-      log_warn "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）"
+      log_warn "$(swanlab_msg "磁盘剩余空间 ${avail_gib}GiB，低于建议值 ${min_gib}GiB（${reason}）" "Available disk space is ${avail_gib}GiB, below the recommended ${min_gib}GiB (${reason})")"
       ;;
   esac
 }
@@ -418,8 +464,8 @@ vector_replicas() {
   local envfile="$1" n
   n=$(env_get VECTOR_REPLICAS "$envfile")
   [ -n "$n" ] || n=1
-  case "$n" in *[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" ;; esac
-  [ "$n" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${n}）"
+  case "$n" in *[!0-9]*) die "$(swanlab_msg "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" "VECTOR_REPLICAS must be a positive integer (current: '${n}')")" ;; esac
+  [ "$n" -ge 1 ] || die "$(swanlab_msg "VECTOR_REPLICAS 至少为 1（当前: ${n}）" "VECTOR_REPLICAS must be at least 1 (current: ${n})")"
   printf '%s\n' "$n"
 }
 
@@ -427,11 +473,11 @@ vector_replicas() {
 # 用法: render_vector_compose <输出文件> <模板文件> <实例数>
 render_vector_compose() {
   local out="$1" tpl="$2" n="${3:-}" i tmp
-  [ -f "$tpl" ] || die "缺少 Vector 模板文件: ${tpl}"
-  grep -q '^@@VECTOR_SERVICES@@$' "$tpl" || die "Vector 模板格式无效: ${tpl}"
-  case "$n" in ''|*[!0-9]*) die "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" ;; esac
-  [ "$n" -ge 1 ] || die "VECTOR_REPLICAS 至少为 1（当前: ${n}）"
-  tmp=$(mktemp "${out}.XXXXXX") || die "创建临时文件失败"
+  [ -f "$tpl" ] || die "$(swanlab_msg "缺少 Vector 模板文件: ${tpl}" "Missing Vector template file: ${tpl}")"
+  grep -q '^@@VECTOR_SERVICES@@$' "$tpl" || die "$(swanlab_msg "Vector 模板格式无效: ${tpl}" "Invalid Vector template format: ${tpl}")"
+  case "$n" in ''|*[!0-9]*) die "$(swanlab_msg "VECTOR_REPLICAS 必须为正整数（当前: '${n}'）" "VECTOR_REPLICAS must be a positive integer (current: '${n}')")" ;; esac
+  [ "$n" -ge 1 ] || die "$(swanlab_msg "VECTOR_REPLICAS 至少为 1（当前: ${n}）" "VECTOR_REPLICAS must be at least 1 (current: ${n})")"
+  tmp=$(mktemp "${out}.XXXXXX") || die "$(swanlab_msg "创建临时文件失败" "Failed to create temporary file")"
   {
     printf '# 自动生成文件（根据 .env 中的 VECTOR_REPLICAS 生成），请勿手动修改\n'
     awk '/^@@VECTOR_SERVICES@@$/ { exit } { print }' "$tpl"
@@ -482,8 +528,8 @@ GATE
     for ((i = 1; i <= n; i++)); do
       printf '      vector-%s:\n        condition: service_healthy\n' "$i"
     done
-  } > "$tmp" || { rm -f "$tmp"; die "写入 ${out} 失败"; }
-  mv "$tmp" "$out" || { rm -f "$tmp"; die "更新 ${out} 失败"; }
+  } > "$tmp" || { rm -f "$tmp"; die "$(swanlab_msg "写入 ${out} 失败" "Failed to write ${out}")"; }
+  mv "$tmp" "$out" || { rm -f "$tmp"; die "$(swanlab_msg "更新 ${out} 失败" "Failed to update ${out}")"; }
 }
 
 # 按 .env 中的 VECTOR_REPLICAS 重新生成 Vector 编排文件
@@ -512,22 +558,23 @@ pause_house() {
 }
 
 resume_house() {
-  (cd "$1" && docker compose start --no-deps swanlab-house) || return 1
+  (cd "$1" && docker compose start swanlab-house) || return 1
 }
 
 # 停止所有 Vector 容器
 stop_vector_services() {
   local run_dir="$1" services service ids id running project
   services=$(vector_services "$run_dir") || return 1
-  [ -n "$services" ] || { log_err "配置中未找到 Vector 服务"; return 1; }
+  [ -n "$services" ] || { log_err "$(swanlab_msg "配置中未找到 Vector 服务" "No Vector services found in the configuration")"; return 1; }
   local -a service_list
-  read -r -a service_list <<< "$services"
+  service_list=()
+  while IFS= read -r service; do service_list+=("$service"); done <<< "$services"
   (cd "$run_dir" && docker compose stop --timeout 60 "${service_list[@]}") || return 1
   for service in $services; do
     ids=$(cd "$run_dir" && docker compose ps -aq "$service") || return 1
     for id in $ids; do
       running=$(docker inspect --format '{{.State.Running}}' "$id") || return 1
-      [ "$running" = "false" ] || { log_err "${service} 仍在运行，停止失败"; return 1; }
+      [ "$running" = "false" ] || { log_err "$(swanlab_msg "${service} 仍在运行，停止失败" "${service} is still running; failed to stop it")"; return 1; }
     done
   done
   # 清理配置中已移除但仍在运行的旧 Vector 容器
@@ -612,7 +659,7 @@ vector_buffer_report() {
   local run_dir="$1" services service metrics
   services=$(vector_services "$run_dir") || return 1
   for service in $services; do
-    metrics=$(vector_http_get "$run_dir" "$service" 9090 /metrics) || { log_warn "${service}: 无法读取指标"; continue; }
+    metrics=$(vector_http_get "$run_dir" "$service" 9090 /metrics) || { log_warn "$(swanlab_msg "${service}: 无法读取指标" "${service}: unable to read metrics")"; continue; }
     printf '%s\n' "$metrics" | awk -v svc="$service" '
       /^vector_component_(received|sent|discarded)_events_total\{/ {
         id=$0; sub(/^.*component_id="/, "", id); sub(/".*$/, "", id)
@@ -641,52 +688,41 @@ wait_vector_buffers_drained() {
     all_empty=1
     for service in $services; do
       vector_http_get "$run_dir" "$service" 8686 /ping >/dev/null || {
-        log_err "${service} 无响应，无法确认缓冲是否已发送完成"; return 1;
+        log_err "$(swanlab_msg "${service} 无响应，无法确认缓冲是否已发送完成" "${service} is not responding; unable to confirm that the buffer has been fully sent")"; return 1;
       }
       vector_downstream_ready "$run_dir" "$service" || {
-        log_err "${service} 无法连接 ClickHouse，请先检查 ClickHouse 服务状态"; return 1;
+        log_err "$(swanlab_msg "${service} 无法连接 ClickHouse，请先检查 ClickHouse 服务状态" "${service} cannot connect to ClickHouse. Check the ClickHouse service status first.")"; return 1;
       }
       metrics=$(vector_http_get "$run_dir" "$service" 9090 /metrics) || return 1
       printf '%s\n' "$metrics" | vector_buffers_empty || all_empty=0
     done
     if [ "$all_empty" -eq 1 ]; then zeros=$((zeros + 1)); else zeros=0; fi
-    [ "$zeros" -ge 2 ] && { log_ok "Vector 缓冲数据已全部发送完成"; return 0; }
+    [ "$zeros" -ge 2 ] && { log_ok "$(swanlab_msg "Vector 缓冲数据已全部发送完成" "All buffered Vector data has been sent")"; return 0; }
     [ "$((elapsed + 35))" -le "$timeout" ] || break
     sleep 35
     elapsed=$((elapsed + 35))
   done
-  log_err "等待 Vector 缓冲发送完成超时；当前配置和缓冲数据均已保留，请检查 ClickHouse 后重试"
+  log_err "$(swanlab_msg "等待 Vector 缓冲发送完成超时；当前配置和缓冲数据均已保留，请检查 ClickHouse 后重试" "Timed out waiting for the Vector buffer to drain. The current configuration and buffered data have been preserved. Check ClickHouse and try again.")"
   return 1
 }
 
 # 在本机 ClickHouse 执行 SQL
 clickhouse_exec() {
-  local run_dir="$1" sql="$2" user pass
-  user=$(env_get CLICKHOUSE_USER "$run_dir/.env")
-  user="${user:-swanlab}"
+  local run_dir="$1" sql="$2" pass
   pass=$(env_get CLICKHOUSE_PASSWORD "$run_dir/.env")
   (cd "$run_dir" && docker compose exec -T clickhouse \
-    clickhouse-client --user "$user" --password "$pass" --query "$sql" < /dev/null)
+    clickhouse-client --user swanlab --password "$pass" --query "$sql" < /dev/null)
 }
 
 # 为本机 ClickHouse 已有系统日志表设置 7 天保留期
 apply_system_log_ttl() {
-  local run_dir="$1" profiles tables table ttl_col total=0 failed=0
-  profiles=$(env_get COMPOSE_PROFILES "$run_dir/.env")
-  case ",${profiles}," in
-    *,clickhouse,*) ;;
-    *)
-      log_warn "ClickHouse 为外接实例，跳过系统日志保留期设置（如有需要请手动配置）"
-      return 0
-      ;;
-  esac
-
+  local run_dir="$1" tables table ttl_col total=0 failed=0
   tables=$(clickhouse_exec "$run_dir" \
     "SELECT name FROM system.tables WHERE database='system' AND endsWith(name, '_log') FORMAT TSV" 2>/dev/null) || {
-    log_warn "无法读取 ClickHouse 系统表，跳过系统日志保留期设置"
+    log_warn "$(swanlab_msg "无法读取 ClickHouse 系统表，跳过系统日志保留期设置" "Unable to read ClickHouse system tables; skipping system log retention setup")"
     return 0
   }
-  [ -n "$tables" ] || { log_ok "无已有系统日志表，跳过保留期设置"; return 0; }
+  [ -n "$tables" ] || { log_ok "$(swanlab_msg "无已有系统日志表，跳过保留期设置" "No existing system log tables; skipping retention setup")"; return 0; }
 
   while IFS= read -r table; do
     [ -n "$table" ] || continue
@@ -701,14 +737,14 @@ apply_system_log_ttl() {
         "ALTER TABLE system.${table} MODIFY SETTING ttl_only_drop_parts = 1" >/dev/null 2>&1 || true
     else
       failed=$((failed + 1))
-      log_warn "系统日志表 ${table} 设置保留期失败，请手动检查"
+      log_warn "$(swanlab_msg "系统日志表 ${table} 设置保留期失败，请手动检查" "Failed to set retention for system log table ${table}. Check it manually.")"
     fi
   done <<< "$tables"
 
   if [ "$failed" -eq 0 ]; then
-    log_ok "已为 ${total} 张 ClickHouse 系统日志表设置 7 天保留期"
+    log_ok "$(swanlab_msg "已为 ${total} 张 ClickHouse 系统日志表设置 7 天保留期" "Set a 7-day retention period for ${total} ClickHouse system log tables")"
   else
-    log_warn "系统日志保留期设置完成（共 ${total} 张，${failed} 张失败，请手动检查）"
+    log_warn "$(swanlab_msg "系统日志保留期设置完成（共 ${total} 张，${failed} 张失败，请手动检查）" "Finished setting system log retention (${total} tables total, ${failed} failed; check them manually)")"
   fi
 }
 
@@ -717,8 +753,8 @@ apply_system_log_ttl() {
 render_check() {
   local run_dir="$1" source="${2:-${1%/}/.env}"
   (cd "$run_dir" && docker compose config --quiet) \
-    || die "Compose 配置检查失败，请检查 ${source} 与 docker-compose.yaml"
-  log_ok "Compose 配置检查通过"
+    || die "$(swanlab_msg "Compose 配置检查失败，请检查 ${source} 与 docker-compose.yaml" "Compose configuration check failed. Check ${source} and docker-compose.yaml.")"
+  log_ok "$(swanlab_msg "Compose 配置检查通过" "Compose configuration check passed")"
 }
 
 # 获取当前启用的镜像列表
@@ -737,18 +773,18 @@ compose_required_images() {
 verify_local_images() {
   local run_dir="$1" images img missing="" count
   images=$(compose_required_images "$run_dir") || {
-    log_err "无法解析所需镜像列表，请检查 Compose 配置"
+    log_err "$(swanlab_msg "无法解析所需镜像列表，请检查 Compose 配置" "Unable to determine the required images. Check the Compose configuration.")"
     return 1
   }
   for img in $images; do
     docker image inspect "$img" >/dev/null 2>&1 || missing="${missing} ${img}"
   done
   if [ -n "$missing" ]; then
-    log_err "本地缺少以下镜像:${missing}"
+    log_err "$(swanlab_msg "本地缺少以下镜像:${missing}" "The following images are missing locally:${missing}")"
     return 1
   fi
   count=$(printf '%s\n' "$images" | wc -l | tr -d ' ')
-  log_ok "本地镜像检查通过（共 ${count} 个）"
+  log_ok "$(swanlab_msg "本地镜像检查通过（共 ${count} 个）" "Local image check passed (${count} images)")"
   return 0
 }
 
@@ -756,30 +792,17 @@ verify_local_images() {
 pull_images() {
   local run_dir="$1" offline="${2:-0}"
   if [ "$offline" -eq 1 ]; then
-    log_info "离线模式：跳过镜像拉取，改为检查本地镜像"
+    log_info "$(swanlab_msg "离线模式：跳过镜像拉取，改为检查本地镜像" "Offline mode: skipping image pull and checking local images")"
     verify_local_images "$run_dir"
     return $?
   fi
-  log_info "正在拉取镜像..."
+  log_info "$(swanlab_msg "正在拉取镜像..." "Pulling images...")"
   if (cd "$run_dir" && docker compose pull); then
     return 0
   fi
-  log_warn "镜像拉取失败（网络不可达或离线环境）"
-  log_info "改为检查本地是否已有全部所需镜像..."
+  log_warn "$(swanlab_msg "镜像拉取失败（网络不可达或离线环境）" "Image pull failed (network unavailable or offline environment)")"
+  log_info "$(swanlab_msg "改为检查本地是否已有全部所需镜像..." "Checking whether all required images are available locally...")"
   verify_local_images "$run_dir"
-}
-
-# 获取需要健康检查的服务列表
-compose_services_for_profiles() {
-  local envfile="$1"
-  local profiles
-  profiles=$(env_get COMPOSE_PROFILES "$envfile")
-  local svcs="gateway swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next"
-  case ",$profiles," in *,postgres,*) svcs="$svcs postgres" ;; esac
-  case ",$profiles," in *,redis,*) svcs="$svcs redis" ;; esac
-  case ",$profiles," in *,clickhouse,*) svcs="$svcs clickhouse" ;; esac
-  case ",$profiles," in *,minio,*) svcs="$svcs minio" ;; esac
-  echo "$svcs"
 }
 
 # 启动服务，失败时重试
@@ -798,7 +821,7 @@ compose_up() {
     if [ "$i" -ge "$attempts" ]; then
       return "$rc"
     fi
-    log_warn "docker compose up 失败（第 ${i}/${attempts} 次，退出码 ${rc}），${delay}s 后重试..."
+    log_warn "$(swanlab_msg "docker compose up 失败（第 ${i}/${attempts} 次，退出码 ${rc}），${delay}s 后重试..." "docker compose up failed (attempt ${i}/${attempts}, exit code ${rc}); retrying in ${delay}s...")"
     sleep "$delay"
     i=$((i + 1))
   done
@@ -809,25 +832,19 @@ wait_services_healthy() {
   local run_dir="$1" timeout="${2:-300}"
   local svcs vector_svcs failed svc ids id name status run_state info i
   vector_svcs=$(vector_services "$run_dir") || return 1
-  svcs="$vector_svcs $(compose_services_for_profiles "$run_dir/.env")"
+  svcs="$vector_svcs gateway swanlab-server swanlab-auth swanlab-house swanlab-cloud swanlab-next postgres redis clickhouse minio"
   failed=""
 
   for svc in $svcs; do
     ids=$( (cd "$run_dir" && docker compose ps -aq "$svc") )
     if [ -z "$ids" ]; then
-      case "$svc" in
-        vector-[0-9]*)
-          log_err "未找到 Vector 服务容器: ${svc}"
-          failed="$failed $svc"
-          continue
-          ;;
-      esac
-      log_warn "服务 ${svc} 未启用或未启动，跳过健康检查"
+      log_err "$(swanlab_msg "未找到服务容器: $svc" "Service container not found: $svc")"
+      failed="$failed $svc"
       continue
     fi
     for id in $ids; do
       name=$(docker inspect --format '{{.Name}}' "$id" 2>/dev/null | sed 's#^/##')
-      echo -n "🔍 等待 ${name} ..."
+      if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then echo -n "🔍 Waiting for ${name} ..."; else echo -n "🔍 等待 ${name} ..."; fi
       status=""
       run_state=""
       i=0
@@ -845,20 +862,24 @@ wait_services_healthy() {
       done
       case "$run_state" in
         created|exited|dead|restarting)
-          echo " ❌ 未运行（状态: ${run_state}）"
+          printf '%s\n' "$(swanlab_msg " ❌ 未运行（状态: ${run_state}）" " ❌ Not running (state: ${run_state})")"
           failed="$failed $name"
           ;;
         "")
-          echo " ❌ 容器不存在"
+          printf '%s\n' "$(swanlab_msg " ❌ 容器不存在" " ❌ Container does not exist")"
           failed="$failed $name"
           ;;
         *)
           if [ "$status" = "healthy" ]; then
-            echo " ✅ 正常"
+            printf '%s\n' "$(swanlab_msg " ✅ 正常" " ✅ Healthy")"
           elif [ "$status" = "none" ]; then
-            echo " ⏭️  跳过（无健康检查）"
+            printf '%s\n' "$(swanlab_msg " ⏭️  跳过（无健康检查）" " ⏭️  Skipped (no health check)")"
           else
-            echo " ❌ 异常（${status:-超时}）"
+            if [ "$SWANLAB_SCRIPT_LANG" = "en" ]; then
+              echo " ❌ Unhealthy (${status:-timed out})"
+            else
+              echo " ❌ 异常（${status:-超时}）"
+            fi
             failed="$failed $name"
           fi
           ;;
@@ -867,11 +888,11 @@ wait_services_healthy() {
   done
 
   if [ -n "$failed" ]; then
-    log_err "以下服务未在 ${timeout}s 内就绪:${failed}"
-    echo "💡 查看日志: cd ${run_dir} && docker compose logs <service>"
+    log_err "$(swanlab_msg "以下服务未在 ${timeout}s 内就绪:${failed}" "The following services were not ready within ${timeout}s:${failed}")"
+    printf '%s\n' "$(swanlab_msg "💡 查看日志: cd ${run_dir} && docker compose logs <service>" "💡 View logs: cd ${run_dir} && docker compose logs <service>")"
     return 1
   fi
-  log_ok "所有服务均已就绪"
+  log_ok "$(swanlab_msg "所有服务均已就绪" "All services are ready")"
 }
 
 # ---------------- 收尾输出 ----------------
@@ -879,7 +900,7 @@ wait_services_healthy() {
 print_access_urls() {
   local port="$1"
   local lan_ip="" wan_ip="" os_type
-  echo "🎉 安装完成！可通过以下地址访问 SwanLab："
+  printf '%s\n' "$(swanlab_msg "🎉 安装完成！可通过以下地址访问 SwanLab：" "🎉 Installation complete! Access SwanLab at:")"
   echo "   > Local:    http://localhost:${port}"
   echo "               http://127.0.0.1:${port}"
   os_type=$(uname -s)
@@ -893,6 +914,6 @@ print_access_urls() {
   if command -v curl >/dev/null 2>&1; then
     wan_ip=$(curl -s --max-time 2 ifconfig.me 2>/dev/null)
   fi
-  [ -n "$wan_ip" ] && echo "   > Internet: http://${wan_ip}:${port}（需开放端口/防火墙）"
+  [ -n "$wan_ip" ] && printf '%s\n' "$(swanlab_msg "   > Internet: http://${wan_ip}:${port}（需开放端口/防火墙）" "   > Internet: http://${wan_ip}:${port} (open this port in your firewall)")"
   echo
 }

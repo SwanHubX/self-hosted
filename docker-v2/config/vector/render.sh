@@ -16,6 +16,10 @@ if [[ ! "$VECTOR_BUFFER_MAX_SIZE" =~ ^[1-9][0-9]*$ ]]; then
   echo "VECTOR_BUFFER_MAX_SIZE 必须为正整数，单位为字节（当前: '${VECTOR_BUFFER_MAX_SIZE}'）" >&2
   exit 1
 fi
+if (( VECTOR_BUFFER_MAX_SIZE < 268435488 )); then
+  echo "VECTOR_BUFFER_MAX_SIZE 不得小于 268435488 字节（256 MiB + 32 字节，当前: '${VECTOR_BUFFER_MAX_SIZE}'）" >&2
+  exit 1
+fi
 
 # 输出可直接放入 YAML 双引号字符串的值（供 bash 参数替换使用）
 escape() {

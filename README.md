@@ -29,9 +29,9 @@ SwanLab 私有化部署方案，支持 Docker Compose、Kubernetes 及纯离线�
 
 ## 🚄 快速部署
 
-### Docker-v2 部署（推荐）
+### Docker-v2 部署（新部署）
 
-推荐使用 `docker-v2`：支持业务服务多副本、Vector 指标管道，数据层可按需外接。
+从 3.7.0 起，部署命令统一从 `docker-v2` 目录运行。首次部署用 `install.sh`，已有部署统一用 `upgrade.sh` 升级。docker-v2 支持业务服务多副本、Vector 指标管道，数据服务均在本机运行。
 
 ```bash
 git clone https://github.com/swanhubx/self-hosted.git
@@ -39,25 +39,7 @@ cd self-hosted/docker-v2
 ./install.sh
 ```
 
-安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、外接数据库、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)；存量服务迁移见 [迁移说明](./docker-v2/README.md#7-旧版-docker-部署实例迁移)。
-
-### Docker Compose 单实例部署（旧版）
-
-适用于单机中小规模团队快速部署。详细配置说明请参考 [docker/README.md](./docker/README.md) 或 [Docker 部署文档](https://docs.swanlab.cn/self_host/docker/deploy.html)。
-
-```bash
-git clone https://github.com/swanhubx/self-hosted.git
-cd self-hosted/docker
-```
-
-- **中国大陆镜像源（默认）：**
-  ```bash
-  ./install.sh
-  ```
-- **Docker Hub 镜像源（海外）：**
-  ```bash
-  ./install-dockerhub.sh
-  ```
+安装完成后访问 `http://<服务器 IP>:8000`。扩缩容、离线部署等操作详见 [docker-v2/README.md](./docker-v2/README.md)。旧版 `docker/` 不再提供安装入口。
 
 ### Kubernetes 部署
 
@@ -72,50 +54,38 @@ cd self-hosted/docker
 ```bash
 cd self-hosted/scripts
 
-./pull-images.sh --v2         # 拉取 docker-v2 全部镜像
-./pull-images.sh --v2 --list  # 只查看镜像清单，不执行拉取
-./pull-images.sh --v2 --save  # 拉取并打包为 swanlab_images.tar（离线部署）
-
-./pull-images.sh              # 旧版 docker（fluent-bit 架构）镜像
+./pull-images.sh         # 拉取 docker-v2 全部镜像
+./pull-images.sh --list  # 只查看镜像清单，不执行拉取
+./pull-images.sh --save  # 拉取并打包为 swanlab_images.tar（离线部署）
 ```
 
 - 镜像 tag 与 `docker-v2/.env.example` 的 `SWANLAB_VERSION` 对应；升级前先 `git pull` 更新脚本中的镜像清单
-- `docker-v2/upgrade.sh` 与旧版 `docker/upgrade.sh` 会在重启前先拉取镜像；拉取失败时，docker-v2 回退校验本地镜像，齐全才继续，旧版直接中止。两种情况下现有服务都保持运行
+- `docker-v2/upgrade.sh` 会在重启前先拉取镜像；拉取失败时回退校验本地镜像，齐全才继续，现有服务保持运行
 - 离线机器加载：`docker load -i swanlab_images.tar`
 
 <br>
 
 ## 🚀 版本升级
 
-### Docker-v2 部署升级
+### Docker 部署升级
 
 拉取最新仓库代码后，进入 `docker-v2` 目录执行升级脚本：
 
 ```bash
 git pull
 cd docker-v2
-./upgrade.sh ./swanlab
+./upgrade.sh /path/to/swanlab
 ```
 
-`./swanlab` 为默认运行目录，安装时自定义请替换。升级会短暂中断服务，支持 `--check` 预检与 `--rollback` 回滚，详见 [docker-v2/README.md](./docker-v2/README.md#6-升级与回滚)。
+升级会中断服务，请安排维护窗口。将 `/path/to/swanlab` 替换为已有部署的运行目录。详见[升级与回滚](./docker-v2/README.md#升级与回滚)。
 
-### 旧版单实例部署升级
-
-拉取最新仓库代码后，进入 `docker` 目录执行升级脚本即可无缝更新并重启服务：
-
-```bash
-git pull
-cd docker
-./upgrade.sh
-```
-
-> 💡 **镜像源迁移提示（`< v3.3.0` 升级必读）**：自 `v3.3.0` 起，基础设施与应用镜像统一托管至 `repo.swanlab.cn`。首次从旧版本升级时，脚本会自动改写 `docker-compose.yaml` 中的镜像地址并重新拉取镜像；升级完成后可执行 `docker image prune` 清理旧镜像。
+对于 3.7.0 之前的旧版部署，`upgrade.sh` 会在人工确认后自动原地迁移。正式升级必须在交互终端中执行，不能通过非交互方式跳过确认。升级前请查看[升级与回滚](./docker-v2/README.md#升级与回滚)中的旧版本升级注意事项。
 
 <br>
 
 ## 🌟 版本更新日志
 
-> 🤔**如何从旧版本升级**：同步项目仓库后，执行 `cd docker && ./upgrade.sh` 可升级至 `v3.7.0` 版本
+> 🤔**如何更新部署**：首次部署执行 `cd docker-v2 && ./install.sh`，升级已有部署执行 `cd docker-v2 && ./upgrade.sh /path/to/swanlab`。
 
 **v3.7.0 (2026.12.02)**
 
@@ -259,7 +229,7 @@ cd docker
 - BugFix: 修复实验无法自动关闭的问题
 
 **v1.1 (2025.4.27)**
-swanlab相关镜像已更新至v1.1版本，初次使用的用户直接运行`install.sh` 即可享用v1.1版本，原v1版本用户可直接运行`docker/upgrade.sh`对`docker-compose.yaml`进行升级重启。
+SwanLab 相关镜像已更新至 v1.1。
 </details>
 
 <br>
