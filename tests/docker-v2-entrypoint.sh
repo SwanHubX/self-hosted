@@ -325,7 +325,7 @@ path.write_text(content.replace(old, "", 1))
 PY_EXT_TEST
 cat >> "${EXT_APP}/lib/common.sh" <<'EOF'
 require_docker() { :; }
-check_disk_space() { :; }
+check_disk_space() { echo "disk_gib=$2"; }
 pull_images() { :; }
 wait_vector_buffers_drained() { :; }
 wait_services_healthy() { :; }
@@ -350,7 +350,7 @@ bash -c '
   env_set CLICKHOUSE_PASSWORD chpass "$2/.env"
   env_set MINIO_ROOT_PASSWORD miniopass "$2/.env"
   env_set DATABASE_URL "postgresql://remote:pw@db.example.com:5432/app" "$2/.env"
-  env_set VECTOR_REPLICAS 1 "$2/.env"
+  env_set VECTOR_REPLICAS 3 "$2/.env"
   awk '\''
     /^  postgres:$/ { print; print "    profiles: [\"postgres\"]"; next }
     /^      postgres:$/ { print; print "        required: false"; next }
@@ -361,6 +361,7 @@ bash -c '
 
 ext_check=$(bash "${EXT_APP}/upgrade.sh" "${EXT_DIR}" --check --version 3.8.0 2>&1) \
   || fail "外接数据服务部署 --check 失败: ${ext_check}"
+grep -Fxq "disk_gib=130" <<<"$ext_check" || fail "3 个 Vector 实例应建议预留 130 GiB: $ext_check"
 grep -F "不再连接现有的外接数据服务" <<<"${ext_check}" >/dev/null \
   || fail "外接数据服务 --check 未提示不再连接外接数据服务: ${ext_check}"
 grep -F "重新导入升级后的本地数据服务" <<<"${ext_check}" >/dev/null \

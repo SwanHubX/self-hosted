@@ -216,18 +216,6 @@ if [ "$CURRENT_VERSION" = "$TARGET_VERSION" ]; then
   log_warn "当前版本与目标版本相同，将继续重新部署"
 fi
 
-# 检查数据目录磁盘空间
-DATA_PATH_V=$(env_get DATA_PATH "${TARGET_DIR}/.env")
-[ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
-case "$DATA_PATH_V" in
-  /*) CHECK_PATH="$DATA_PATH_V" ;;
-  *)  CHECK_PATH="${TARGET_DIR}/${DATA_PATH_V}" ;;
-esac
-check_disk_space "$CHECK_PATH" \
-  "$(vector_disk_recommended "$REPLICAS" "${TARGET_DIR}/.env")" \
-  warn \
-  "$(vector_disk_per_instance_gib "${TARGET_DIR}/.env")"
-
 # 检测是否配置了外接数据服务
 if [ "$EXTERNAL_DATA_DETECTED" -eq 1 ]; then
   log_warn "检测到当前部署配置了外接数据服务。执行升级后将切换为本地数据服务，不再连接现有的外接数据服务。"
@@ -247,6 +235,18 @@ fi
 
 set -e
 prepare_local_template "$TARGET_VERSION"
+
+# 检查数据目录磁盘空间
+DATA_PATH_V=$(env_get DATA_PATH "$STAGE/.env")
+[ -z "$DATA_PATH_V" ] && DATA_PATH_V="./data"
+case "$DATA_PATH_V" in
+  /*) CHECK_PATH="$DATA_PATH_V" ;;
+  *)  CHECK_PATH="${TARGET_DIR}/${DATA_PATH_V}" ;;
+esac
+check_disk_space "$CHECK_PATH" \
+  "$(vector_disk_recommended "$(vector_replicas "$STAGE/.env")" "$STAGE/.env")" \
+  warn \
+  "$(vector_disk_per_instance_gib "$STAGE/.env")"
 
 if [ "$CHECK_ONLY" -eq 0 ]; then require_docker; fi
 preflight_transition "$STAGE" v2
